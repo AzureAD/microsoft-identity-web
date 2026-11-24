@@ -96,13 +96,79 @@ dotnet add package Microsoft.Identity.Web.OWIN
 
 ### appsettings.json (Alternative)
 
+`OwinTokenAcquirerFactory` continues loading optional `appsettings.json` from the
+application root. JSON overrides the mapped `ida:*` settings in `web.config`, and
+environment variables override JSON. Existing applications do not need to move
+their configuration, and the factory does not throw or warn merely because a
+root file exists. File presence alone does not establish HTTP exposure.
+
+#### Block HTTP access without changing configuration loading
+
+IIS can serve root JSON to anonymous clients. Block requests for the configuration
+filename while allowing the application to read it from disk. Merge this rule into
+the application's existing `web.config`, preserving other request-filtering rules:
+
+```xml
+<configuration>
+  <system.webServer>
+    <security>
+      <requestFiltering>
+        <hiddenSegments>
+          <remove segment="appsettings.json" />
+          <add segment="appsettings.json" />
+        </hiddenSegments>
+      </requestFiltering>
+    </security>
+  </system.webServer>
+</configuration>
+```
+
+This hides any URL segment named `appsettings.json`, including copies in
+subdirectories, without blocking unrelated `.json` files or JSON API responses.
+It intentionally makes routes using that exact segment unavailable. The `remove`
+entry avoids duplicating an inherited rule. IIS Request Filtering must be installed
+and the section must permit application-level configuration; if it is locked, ask
+the server administrator to apply the rule at the appropriate level.
+
+The repository's OWIN web-app and web-API dev samples include this rule. Updating
+the NuGet package does **not** add it to existing customer deployments.
+
+1. Deploy the rule with the application and verify it is present in the published
+   and installed `web.config`.
+2. From an anonymous client, verify `/appsettings.json` returns HTTP 404 (IIS
+   substatus 404.8) without configuration contents. Also check any alternate URLs
+   or copies exposed by the deployment. Do not rely on sign-in middleware or a
+   startup exception to protect static files.
+3. Verify startup, sign-in, and downstream API calls still work. Request filtering
+   does not prevent filesystem configuration loading.
+4. If a deployed copy ever contained a credential and you cannot rule out HTTP
+   exposure, treat that credential as exposed. Provision a replacement through a
+   protected provider, verify the application uses it, and revoke the old credential.
+   Remove the old value from the source JSON and every deployed copy, including
+   backups under the web root. An environment variable overrides a JSON value at
+   runtime; it does not erase the value from disk or invalidate the credential.
+
+This exact-name rule does not cover differently named configuration or backup
+files, such as `appsettings.Production.json`; protect any such files separately.
+Do not disable IIS's existing `App_Data` hidden-segment protection.
+
+Moving JSON to `App_Data` is an optional application-level change, not the factory's
+default. A derived `OwinTokenAcquirerFactory` can override `DefineConfiguration`
+to load from that directory. Update the project's publish entries to include the
+new location, then remove the old root copy from the deployment. Simply moving the file
+would leave the default factory without those settings. The manual setup below
+uses root JSON and its own `AzureAd:*` mappings; the typed factory uses `ida:*`.
+
+Keep root JSON limited to non-secret settings, even with the HTTP protection above.
+For example, if the application needs a client secret, supply `AzureAd__ClientSecret`
+through the IIS worker process environment rather than adding it to this file:
+
 ```json
 {
   "AzureAd": {
     "Instance": "https://login.microsoftonline.com/",
     "TenantId": "your-tenant-id",
     "ClientId": "your-client-id",
-    "ClientSecret": "your-client-secret",
     "RedirectUri": "https://localhost:44368/",
     "PostLogoutRedirectUri": "https://localhost:44368/"
   },
@@ -140,6 +206,7 @@ using Owin;
 using System;
 using System.Configuration;
 using System.Web;
+using System.Web.Hosting;
 
 namespace MyMvcApp
 {
@@ -221,9 +288,8 @@ namespace MyMvcApp
         {
             var services = new ServiceCollection();
 
-            // Add configuration from appsettings.json and/or Web.config
+            // Later providers override earlier ones: web.config, JSON, environment.
             IConfiguration configuration = new ConfigurationBuilder()
-                .AddJsonFile("appsettings.json", optional: true)
                 .AddInMemoryCollection(new Dictionary<string, string>
                 {
                     ["AzureAd:Instance"] = ConfigurationManager.AppSettings["AzureAd:Instance"],
@@ -233,6 +299,9 @@ namespace MyMvcApp
                     ["DownstreamApi:MicrosoftGraph:BaseUrl"] = ConfigurationManager.AppSettings["DownstreamApi:MicrosoftGraph:BaseUrl"],
                     ["DownstreamApi:MicrosoftGraph:Scopes"] = ConfigurationManager.AppSettings["DownstreamApi:MicrosoftGraph:Scopes"],
                 })
+                .SetBasePath(HostingEnvironment.MapPath("~/"))
+                .AddJsonFile("appsettings.json", optional: true)
+                .AddEnvironmentVariables()
                 .Build();
 
             services.AddSingleton(configuration);
