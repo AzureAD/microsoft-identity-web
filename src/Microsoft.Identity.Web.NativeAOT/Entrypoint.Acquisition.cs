@@ -22,9 +22,9 @@ public static unsafe partial class Entrypoint
     /// <param name="validationResult">Borrowed host authentication context containing the subject token.</param>
     /// <param name="downstreamApiInput">Borrowed per-request header acquisition overrides.</param>
     /// <param name="downstreamApiName">Borrowed zero-terminated UTF-8 service name.</param>
-    /// <returns>An owned result released with <see cref="EntraAuthFreeDownstreamAuthorizationHeaderResult"/>.</returns>
-    [UnmanagedCallersOnly(EntryPoint = nameof(EntraAuthGetAuthorizationHeader))]
-    public static NativeDownstreamAuthorizationHeaderResult* EntraAuthGetAuthorizationHeader(
+    /// <returns>An owned result released with <see cref="IdWebFreeDownstreamAuthorizationHeaderResult"/>.</returns>
+    [UnmanagedCallersOnly(EntryPoint = nameof(IdWebGetAuthorizationHeader))]
+    public static NativeDownstreamAuthorizationHeaderResult* IdWebGetAuthorizationHeader(
         NativeValidationResult* validationResult, NativeDownstreamAuthorizationHeaderInput* downstreamApiInput, byte* downstreamApiName)
     {
         return AllocateHeaderResult();
@@ -35,9 +35,9 @@ public static unsafe partial class Entrypoint
     /// </summary>
     /// <param name="downstreamApiInput">Borrowed per-request header acquisition overrides.</param>
     /// <param name="downstreamApiName">Borrowed zero-terminated UTF-8 service name.</param>
-    /// <returns>An owned result released with <see cref="EntraAuthFreeDownstreamAuthorizationHeaderResult"/>.</returns>
-    [UnmanagedCallersOnly(EntryPoint = nameof(EntraAuthGetAuthorizationHeaderUnauthenticated))]
-    public static NativeDownstreamAuthorizationHeaderResult* EntraAuthGetAuthorizationHeaderUnauthenticated(
+    /// <returns>An owned result released with <see cref="IdWebFreeDownstreamAuthorizationHeaderResult"/>.</returns>
+    [UnmanagedCallersOnly(EntryPoint = nameof(IdWebGetAuthorizationHeaderUnauthenticated))]
+    public static NativeDownstreamAuthorizationHeaderResult* IdWebGetAuthorizationHeaderUnauthenticated(
         NativeDownstreamAuthorizationHeaderInput* downstreamApiInput, byte* downstreamApiName)
     {
         return AllocateHeaderResult();
@@ -49,9 +49,9 @@ public static unsafe partial class Entrypoint
     /// <param name="validationResult">Borrowed host authentication context containing the subject token.</param>
     /// <param name="downstreamApiInput">Borrowed per-request HTTP input and acquisition overrides.</param>
     /// <param name="downstreamApiName">Borrowed zero-terminated UTF-8 service name.</param>
-    /// <returns>An owned result released with <see cref="EntraAuthFreeDownstreamApiResult"/>.</returns>
-    [UnmanagedCallersOnly(EntryPoint = nameof(EntraAuthCallDownstreamApi))]
-    public static NativeDownstreamApiResult* EntraAuthCallDownstreamApi(
+    /// <returns>An owned result released with <see cref="IdWebFreeDownstreamApiResult"/>.</returns>
+    [UnmanagedCallersOnly(EntryPoint = nameof(IdWebCallDownstreamApi))]
+    public static NativeDownstreamApiResult* IdWebCallDownstreamApi(
         NativeValidationResult* validationResult, NativeDownstreamApiInput* downstreamApiInput, byte* downstreamApiName)
     {
         return AllocateDownstreamResult();
@@ -62,9 +62,9 @@ public static unsafe partial class Entrypoint
     /// </summary>
     /// <param name="downstreamApiInput">Borrowed per-request HTTP input and acquisition overrides.</param>
     /// <param name="downstreamApiName">Borrowed zero-terminated UTF-8 service name.</param>
-    /// <returns>An owned result released with <see cref="EntraAuthFreeDownstreamApiResult"/>.</returns>
-    [UnmanagedCallersOnly(EntryPoint = nameof(EntraAuthCallDownstreamApiUnauthenticated))]
-    public static NativeDownstreamApiResult* EntraAuthCallDownstreamApiUnauthenticated(
+    /// <returns>An owned result released with <see cref="IdWebFreeDownstreamApiResult"/>.</returns>
+    [UnmanagedCallersOnly(EntryPoint = nameof(IdWebCallDownstreamApiUnauthenticated))]
+    public static NativeDownstreamApiResult* IdWebCallDownstreamApiUnauthenticated(
         NativeDownstreamApiInput* downstreamApiInput, byte* downstreamApiName)
     {
         return AllocateDownstreamResult();
@@ -78,8 +78,8 @@ public static unsafe partial class Entrypoint
     /// <param name="downstreamApiName">Borrowed zero-terminated UTF-8 service name.</param>
     /// <param name="callback">Required completion callback receiving ownership of the result; may run inline.</param>
     /// <param name="callerContext">Opaque host context passed unchanged to the callback.</param>
-    [UnmanagedCallersOnly(EntryPoint = nameof(EntraAuthGetAuthorizationHeaderAsync))]
-    public static void EntraAuthGetAuthorizationHeaderAsync(
+    [UnmanagedCallersOnly(EntryPoint = nameof(IdWebGetAuthorizationHeaderAsync))]
+    public static void IdWebGetAuthorizationHeaderAsync(
         NativeValidationResult* validationResult, NativeDownstreamAuthorizationHeaderInput* downstreamApiInput, byte* downstreamApiName,
         delegate* unmanaged<NativeDownstreamAuthorizationHeaderResult*, void*, void> callback, void* callerContext)
     {
@@ -93,8 +93,8 @@ public static unsafe partial class Entrypoint
     /// <param name="downstreamApiName">Borrowed zero-terminated UTF-8 service name.</param>
     /// <param name="callback">Required completion callback receiving ownership of the result; may run inline.</param>
     /// <param name="callerContext">Opaque host context passed unchanged to the callback.</param>
-    [UnmanagedCallersOnly(EntryPoint = nameof(EntraAuthGetAuthorizationHeaderUnauthenticatedAsync))]
-    public static void EntraAuthGetAuthorizationHeaderUnauthenticatedAsync(
+    [UnmanagedCallersOnly(EntryPoint = nameof(IdWebGetAuthorizationHeaderUnauthenticatedAsync))]
+    public static void IdWebGetAuthorizationHeaderUnauthenticatedAsync(
         NativeDownstreamAuthorizationHeaderInput* downstreamApiInput, byte* downstreamApiName,
         delegate* unmanaged<NativeDownstreamAuthorizationHeaderResult*, void*, void> callback, void* callerContext)
     {
@@ -109,8 +109,8 @@ public static unsafe partial class Entrypoint
     /// <param name="downstreamApiName">Borrowed zero-terminated UTF-8 service name.</param>
     /// <param name="callback">Required completion callback receiving ownership of the result; may run inline.</param>
     /// <param name="callerContext">Opaque host context passed unchanged to the callback.</param>
-    [UnmanagedCallersOnly(EntryPoint = nameof(EntraAuthCallDownstreamApiAsync))]
-    public static void EntraAuthCallDownstreamApiAsync(
+    [UnmanagedCallersOnly(EntryPoint = nameof(IdWebCallDownstreamApiAsync))]
+    public static void IdWebCallDownstreamApiAsync(
         NativeValidationResult* validationResult, NativeDownstreamApiInput* downstreamApiInput, byte* downstreamApiName,
         delegate* unmanaged<NativeDownstreamApiResult*, void*, void> callback, void* callerContext)
     {
@@ -124,8 +124,8 @@ public static unsafe partial class Entrypoint
     /// <param name="downstreamApiName">Borrowed zero-terminated UTF-8 service name.</param>
     /// <param name="callback">Required completion callback receiving ownership of the result; may run inline.</param>
     /// <param name="callerContext">Opaque host context passed unchanged to the callback.</param>
-    [UnmanagedCallersOnly(EntryPoint = nameof(EntraAuthCallDownstreamApiUnauthenticatedAsync))]
-    public static void EntraAuthCallDownstreamApiUnauthenticatedAsync(
+    [UnmanagedCallersOnly(EntryPoint = nameof(IdWebCallDownstreamApiUnauthenticatedAsync))]
+    public static void IdWebCallDownstreamApiUnauthenticatedAsync(
         NativeDownstreamApiInput* downstreamApiInput, byte* downstreamApiName,
         delegate* unmanaged<NativeDownstreamApiResult*, void*, void> callback, void* callerContext)
     {

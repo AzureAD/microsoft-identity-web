@@ -16,9 +16,9 @@ public static unsafe partial class Entrypoint
     /// </summary>
     /// <param name="configurationJson">Borrowed zero-terminated UTF-8 JSON configuration.</param>
     /// <param name="sectionName">Borrowed zero-terminated UTF-8 configuration section name.</param>
-    /// <returns>An owned control result released with <see cref="EntraAuthFreeControlResult"/>.</returns>
-    [UnmanagedCallersOnly(EntryPoint = nameof(EntraAuthConfigure))]
-    public static NativeControlResult* EntraAuthConfigure(byte* configurationJson, byte* sectionName)
+    /// <returns>An owned control result released with <see cref="IdWebFreeControlResult"/>.</returns>
+    [UnmanagedCallersOnly(EntryPoint = nameof(IdWebConfigure))]
+    public static NativeControlResult* IdWebConfigure(byte* configurationJson, byte* sectionName)
     {
         try
         {
@@ -37,9 +37,9 @@ public static unsafe partial class Entrypoint
     /// </summary>
     /// <param name="callback">Host callback receiving ownership of each log message context.</param>
     /// <param name="context">Opaque host context supplied to the logging callback.</param>
-    /// <returns>An owned control result released with <see cref="EntraAuthFreeControlResult"/>.</returns>
-    [UnmanagedCallersOnly(EntryPoint = nameof(EntraAuthAssignLogMessageCallback))]
-    public static NativeControlResult* EntraAuthAssignLogMessageCallback(
+    /// <returns>An owned control result released with <see cref="IdWebFreeControlResult"/>.</returns>
+    [UnmanagedCallersOnly(EntryPoint = nameof(IdWebAssignLogMessageCallback))]
+    public static NativeControlResult* IdWebAssignLogMessageCallback(
         delegate* unmanaged<NativeLogMessageCallbackContext*, void*, void> callback, void* context)
     {
         return AllocateControl(CallbackErrorCode, "Not implemented."u8);
@@ -48,9 +48,9 @@ public static unsafe partial class Entrypoint
     /// <summary>
     /// Entry point for unassigning the native logging callback.
     /// </summary>
-    /// <returns>An owned control result released with <see cref="EntraAuthFreeControlResult"/>.</returns>
-    [UnmanagedCallersOnly(EntryPoint = nameof(EntraAuthUnassignLogMessageCallback))]
-    public static NativeControlResult* EntraAuthUnassignLogMessageCallback()
+    /// <returns>An owned control result released with <see cref="IdWebFreeControlResult"/>.</returns>
+    [UnmanagedCallersOnly(EntryPoint = nameof(IdWebUnassignLogMessageCallback))]
+    public static NativeControlResult* IdWebUnassignLogMessageCallback()
     {
         return AllocateControl(CallbackErrorCode, "Not implemented."u8);
     }

@@ -12,8 +12,8 @@ code and still requires the target OS's TLS, cryptography and ICU dependencies.
 ## Getting started
 
 1. Deploy the library and dependencies for the host OS and architecture.
-2. Include [`EntraAuth.h`](include/EntraAuth.h) and link or load the library.
-3. Call `EntraAuthConfigure` with UTF-8 JSON; a `NULL` section selects `AzureAd`.
+2. Include [`IdWeb.h`](include/IdWeb.h) and link or load the library.
+3. Call `IdWebConfigure` with UTF-8 JSON; a `NULL` section selects `AzureAd`.
 4. Request a header or HTTP response and free the complete returned result.
 
 ```json
@@ -49,9 +49,9 @@ Configuration success does not establish that credentials or endpoints will
 accept an acquisition.
 
 ```cpp
-EntraAuthDownstreamAuthorizationHeaderInput input{};
-EntraAuth::ResultPtr<EntraAuthDownstreamAuthorizationHeaderResult> result(
-    EntraAuthGetAuthorizationHeaderUnauthenticated(&input, "Graph"));
+IdWebDownstreamAuthorizationHeaderInput input{};
+IdWeb::ResultPtr<IdWebDownstreamAuthorizationHeaderResult> result(
+    IdWebGetAuthorizationHeaderUnauthenticated(&input, "Graph"));
 if (result->httpResponseStatusCode == 200 && result->authorizationHeader != NULL)
 {
     // Use result->authorizationHeader before result is freed.
@@ -70,10 +70,10 @@ and reserved count zero.
 
 | Operation | Synchronous export |
 |---|---|
-| Header with caller-supplied user context | `EntraAuthGetAuthorizationHeader` |
-| Header without inbound context | `EntraAuthGetAuthorizationHeaderUnauthenticated` |
-| HTTP with caller-supplied user context | `EntraAuthCallDownstreamApi` |
-| HTTP without inbound context | `EntraAuthCallDownstreamApiUnauthenticated` |
+| Header with caller-supplied user context | `IdWebGetAuthorizationHeader` |
+| Header without inbound context | `IdWebGetAuthorizationHeaderUnauthenticated` |
+| HTTP with caller-supplied user context | `IdWebCallDownstreamApi` |
+| HTTP without inbound context | `IdWebCallDownstreamApiUnauthenticated` |
 
 Each operation also has an `Async` export. **Unauthenticated means no inbound
 user context**, not necessarily an anonymous outbound request. This library
@@ -96,13 +96,13 @@ result with the matching export. Synchronous exports return read-only
 
 | Result | Free export |
 |---|---|
-| Authorization header | `EntraAuthFreeDownstreamAuthorizationHeaderResult` |
-| Downstream HTTP | `EntraAuthFreeDownstreamApiResult` |
-| Configuration/control | `EntraAuthFreeControlResult` |
-| Log message | `EntraAuthFreeLogMessageCallbackContext` |
+| Authorization header | `IdWebFreeDownstreamAuthorizationHeaderResult` |
+| Downstream HTTP | `IdWebFreeDownstreamApiResult` |
+| Configuration/control | `IdWebFreeControlResult` |
+| Log message | `IdWebFreeLogMessageCallbackContext` |
 
 Prefer the matching free exports for SDK-managed cleanup. Alternatively,
-`CoTaskMemFree` on Windows, `free` on Linux or C++ `EntraAuth::ResultPtr<T>`
+`CoTaskMemFree` on Windows, `free` on Linux or C++ `IdWeb::ResultPtr<T>`
 releases it **without wiping**.
 Never free embedded pointers separately. Returned Windows
 binding certificates have independent ownership, described below.
@@ -141,17 +141,17 @@ service's `AcquireTokenOptions.AuthenticationOptionsName` to select it. Names ar
 case-insensitive and must be unique; unknown names fail.
 
 Header and HTTP inputs each contain a top-level `correlationId` and shared,
-embedded `overrides`. `EntraAuthDownstreamApiOptionsOverrides` and
-`EntraAuthAuthorizationHeaderOptionsOverrides` are C aliases for the same
+embedded `overrides`. `IdWebDownstreamApiOptionsOverrides` and
+`IdWebAuthorizationHeaderOptionsOverrides` are C aliases for the same
 layout.
 Header inputs are not nested in HTTP inputs. HTTP-specific `contentType`,
 `inputBody` and `acceptHeader` are top-level fields of
-`EntraAuthDownstreamApiInput`; the HTTP path is `overrides.relativePath`.
+`IdWebDownstreamApiInput`; the HTTP path is `overrides.relativePath`.
 The HTTP method is configured through the named service's `HttpMethod`.
 Copying overrides copies values and borrowed pointers, not the memory
 referenced by those pointers.
 
-`EntraAuthValidationResult` is a borrowed host-supplied exchange context. Its
+`IdWebValidationResult` is a borrowed host-supplied exchange context. Its
 first six fields, in order, are `httpResponseStatusCode`, `correlationId`,
 `errorDescription`, `wwwAuthenticate`, `subjectToken` and `subjectTokenType`.
 Its `reserved1` through `reserved16` are unused layout placeholders.
@@ -189,7 +189,7 @@ Unless qualified otherwise, the request fields below belong to `input.overrides`
 
 | Scenario | Configuration or request setting |
 |---|---|
-| OBO | Supply an authenticated caller's compact JWT in `EntraAuthValidationResult.subjectToken`. Independently supply `overrides.signedClientAssertion` when the middle tier authenticates with a caller-signed client assertion. |
+| OBO | Supply an authenticated caller's compact JWT in `IdWebValidationResult.subjectToken`. Independently supply `overrides.signedClientAssertion` when the middle tier authenticates with a caller-signed client assertion. |
 | Long-running OBO | Start with a user assertion and `longRunningWebApiSessionKey`; `"AllocateForMe"` generates a key. Resume using the returned key without an assertion. |
 | Pure managed identity | Configure the named service's `AcquireTokenOptions.ManagedIdentity`; set `UserAssignedClientId` for a user-assigned identity. |
 | Request-local client | Set `managedIdentityClientId` and exactly one of `managedIdentityBase64encodedCertificate` (base64 private-key container) or `signedClientAssertion`; optional `azureRegion`. |
@@ -316,11 +316,11 @@ Existing managed PII settings are passed through unchanged; there are no
 native-specific logging switches or additional redaction rules.
 SDK text can expose identifiers, URLs and provider diagnostics; use it only
 in trusted diagnostic environments.
-`EntraAuthLogMessageCallbackContext` contains `message` followed by `level`.
-C severity names are `EntraAuthLogLevelTrace` through `EntraAuthLogLevelNone`,
+`IdWebLogMessageCallbackContext` contains `message` followed by `level`.
+C severity names are `IdWebLogLevelTrace` through `IdWebLogLevelNone`,
 with values 0 through 6.
 Free every delivered log message.
-`EntraAuthUnassignLogMessageCallback()` must drain successfully before callback
+`IdWebUnassignLogMessageCallback()` must drain successfully before callback
 code or context is released.
 
 Keep the initialized library loaded for the process lifetime: **never call

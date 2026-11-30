@@ -12,8 +12,8 @@ public static unsafe partial class Entrypoint
     /// Releases an owned authorization header result; a null pointer is permitted.
     /// </summary>
     /// <param name="authorizationHeaderResult">Owned result to release exactly once.</param>
-    [UnmanagedCallersOnly(EntryPoint = nameof(EntraAuthFreeDownstreamAuthorizationHeaderResult))]
-    public static void EntraAuthFreeDownstreamAuthorizationHeaderResult(NativeDownstreamAuthorizationHeaderResult* authorizationHeaderResult)
+    [UnmanagedCallersOnly(EntryPoint = nameof(IdWebFreeDownstreamAuthorizationHeaderResult))]
+    public static void IdWebFreeDownstreamAuthorizationHeaderResult(NativeDownstreamAuthorizationHeaderResult* authorizationHeaderResult)
     {
         FreeResult(authorizationHeaderResult);
     }
@@ -22,8 +22,8 @@ public static unsafe partial class Entrypoint
     /// Releases an owned downstream call result; a null pointer is permitted.
     /// </summary>
     /// <param name="downstreamApiResult">Owned result to release exactly once.</param>
-    [UnmanagedCallersOnly(EntryPoint = nameof(EntraAuthFreeDownstreamApiResult))]
-    public static void EntraAuthFreeDownstreamApiResult(NativeDownstreamApiResult* downstreamApiResult)
+    [UnmanagedCallersOnly(EntryPoint = nameof(IdWebFreeDownstreamApiResult))]
+    public static void IdWebFreeDownstreamApiResult(NativeDownstreamApiResult* downstreamApiResult)
     {
         FreeResult(downstreamApiResult);
     }
@@ -32,8 +32,8 @@ public static unsafe partial class Entrypoint
     /// Releases an owned control result; a null pointer is permitted.
     /// </summary>
     /// <param name="controlResult">Owned result to release exactly once.</param>
-    [UnmanagedCallersOnly(EntryPoint = nameof(EntraAuthFreeControlResult))]
-    public static void EntraAuthFreeControlResult(NativeControlResult* controlResult)
+    [UnmanagedCallersOnly(EntryPoint = nameof(IdWebFreeControlResult))]
+    public static void IdWebFreeControlResult(NativeControlResult* controlResult)
     {
         FreeResult(controlResult);
     }
@@ -42,8 +42,8 @@ public static unsafe partial class Entrypoint
     /// Releases an owned log message context; a null pointer is permitted.
     /// </summary>
     /// <param name="callbackContext">Owned context to release exactly once.</param>
-    [UnmanagedCallersOnly(EntryPoint = nameof(EntraAuthFreeLogMessageCallbackContext))]
-    public static void EntraAuthFreeLogMessageCallbackContext(NativeLogMessageCallbackContext* callbackContext)
+    [UnmanagedCallersOnly(EntryPoint = nameof(IdWebFreeLogMessageCallbackContext))]
+    public static void IdWebFreeLogMessageCallbackContext(NativeLogMessageCallbackContext* callbackContext)
     {
         FreeResult(callbackContext);
     }

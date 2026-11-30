@@ -1,14 +1,14 @@
 /* Copyright (c) Microsoft Corporation. All rights reserved.
  * Licensed under the MIT License. */
 
-#ifndef ENTRA_AUTH_H
-#define ENTRA_AUTH_H
+#ifndef MICROSOFT_IDENTITY_WEB
+#define MICROSOFT_IDENTITY_WEB
 
 /**
  * @file
  * Each complete control, log, header or HTTP result is one allocation containing all its data.
  * Its returned pointer is the allocation base: CoTaskMemFree on Windows or free on Linux can release it directly.
- * Direct system deallocation and EntraAuth::ResultPtr (C++) do not wipe secrets; matching SDK free exports do.
+ * Direct system deallocation and IdWeb::ResultPtr (C++) do not wipe secrets; matching SDK free exports do.
  * Never free embedded strings or bodies separately, or assume payload immediately follows the struct.
  * Use the matching SDK header and library.
  * Initialize every input field; {0} in C or {} in C++ supplies zero values and NULL pointers.
@@ -22,53 +22,53 @@
 
 #ifndef __cplusplus
 #include <stdbool.h>
-#endif
+#endif // __cplusplus
 
-#if defined(_WIN32) && !defined(ENTRA_AUTH_DYNAMIC_LOADING)
-/** Imports an export from the Windows library; define ENTRA_AUTH_DYNAMIC_LOADING for manual symbol loading. */
-#define ENTRA_AUTH_API __declspec(dllimport)
+#if defined(_WIN32) && !defined(IDWEB_DYNAMIC_LOADING)
+/** Imports an export from the Windows library; define IDWEB_DYNAMIC_LOADING for manual symbol loading. */
+#define IDWEB_API __declspec(dllimport)
 #else
 /** Declares an export without Windows import decoration for dynamic loading or non-Windows targets. */
-#define ENTRA_AUTH_API
-#endif
+#define IDWEB_API
+#endif // defined(_WIN32) && !defined(IDWEB_DYNAMIC_LOADING)
 
 #ifdef _WIN32
 /** Uses the Windows standard calling convention for exported functions. */
-#define ENTRA_AUTH_CALLTYPE __stdcall
+#define IDWEB_CALLTYPE __stdcall
 #else
 /** Uses the platform default calling convention for exported functions. */
-#define ENTRA_AUTH_CALLTYPE
-#endif
+#define IDWEB_CALLTYPE
+#endif // _WIN32
 
 #ifdef __cplusplus
 extern "C" {
-#endif
+#endif // __cplusplus
 
 /** Severity values matching Microsoft.Extensions.Logging.LogLevel; declaring a level does not enable its emission. */
-typedef enum EntraAuthLogLevel
+typedef enum IdWebLogLevel
 {
-    EntraAuthLogLevelTrace = 0, /**< The most detailed diagnostic severity. */
-    EntraAuthLogLevelDebug = 1, /**< Diagnostic information intended for development and investigation. */
-    EntraAuthLogLevelInformation = 2, /**< Normal configuration and operation outcomes. */
-    EntraAuthLogLevelWarning = 3, /**< An abnormal event that does not stop the current operation. */
-    EntraAuthLogLevelError = 4, /**< A failure of the current configuration or operation. */
-    EntraAuthLogLevelCritical = 5, /**< A catastrophic failure requiring immediate attention. */
-    EntraAuthLogLevelNone = 6 /**< Filtering sentinel; never an emitted severity. */
-} EntraAuthLogLevel;
+    IdWebLogLevelTrace = 0, /**< The most detailed diagnostic severity. */
+    IdWebLogLevelDebug = 1, /**< Diagnostic information intended for development and investigation. */
+    IdWebLogLevelInformation = 2, /**< Normal configuration and operation outcomes. */
+    IdWebLogLevelWarning = 3, /**< An abnormal event that does not stop the current operation. */
+    IdWebLogLevelError = 4, /**< A failure of the current configuration or operation. */
+    IdWebLogLevelCritical = 5, /**< A catastrophic failure requiring immediate attention. */
+    IdWebLogLevelNone = 6 /**< Filtering sentinel; never an emitted severity. */
+} IdWebLogLevel;
 
-/** Owned control outcome; free the complete allocation with EntraAuthFreeControlResult. */
-typedef struct EntraAuthControlResult
+/** Owned control outcome; free the complete allocation with IdWebFreeControlResult. */
+typedef struct IdWebControlResult
 {
     int errorCode; /**< 0 indicates success, 100 a configuration error and 200 a logging callback error. */
     const char* errorDescription; /**< Owned redacted UTF-8 explanation, or NULL; valid until the result is freed. */
-} EntraAuthControlResult;
+} IdWebControlResult;
 
-/** Owned log message transferred to a callback; free with EntraAuthFreeLogMessageCallbackContext. */
-typedef struct EntraAuthLogMessageCallbackContext
+/** Owned log message transferred to a callback; free with IdWebFreeLogMessageCallbackContext. */
+typedef struct IdWebLogMessageCallbackContext
 {
     const char* message; /**< Owned zero-terminated UTF-8 text containing only redacted facade diagnostics. */
-    EntraAuthLogLevel level; /**< Diagnostic severity; EntraAuthLogLevelNone is never emitted. */
-} EntraAuthLogMessageCallbackContext;
+    IdWebLogLevel level; /**< Diagnostic severity; IdWebLogLevelNone is never emitted. */
+} IdWebLogMessageCallbackContext;
 
 /**
  * Host-supplied exchange context, not proof of inbound authentication.
@@ -77,7 +77,7 @@ typedef struct EntraAuthLogMessageCallbackContext
  * Borrowed inputs must remain readable until sync return or async submission return.
  * Reserved fields must remain NULL or zero and are ignored.
  */
-typedef struct EntraAuthValidationResult
+typedef struct IdWebValidationResult
 {
     unsigned int httpResponseStatusCode; /**< HTTP response status reported by the host's preceding authentication operation. */
     const char* correlationId; /**< Optional preceding host correlation GUID, at most 128 UTF-8 bytes; copied on submission. */
@@ -101,7 +101,7 @@ typedef struct EntraAuthValidationResult
     unsigned int reserved14; /**< Reserved; must be 0. */
     const char** reserved15; /**< Reserved; must be NULL. */
     unsigned int reserved16; /**< Reserved; must be 0. */
-} EntraAuthValidationResult;
+} IdWebValidationResult;
 
 /**
  * Shared token and acquisition overrides embedded by value in each complete input.
@@ -113,7 +113,7 @@ typedef struct EntraAuthValidationResult
  * Without that setting, user context selects user acquisition; otherwise application acquisition is used.
  * Managed identity supports only application acquisition.
  */
-typedef struct EntraAuthDownstreamApiOptionsOverrides
+typedef struct IdWebDownstreamApiOptionsOverrides
 {
     const char** scopes; /**< Borrowed scope strings; NULL/count 0 inherits named scopes. Non-NULL/count 0 explicitly clears them. */
     unsigned int scopesCount; /**< Number of scopes, otherwise 1..64; application acquisition requires one resource/.default scope. */
@@ -138,7 +138,7 @@ typedef struct EntraAuthDownstreamApiOptionsOverrides
     const char* longRunningWebApiSessionKey;
     const char* clientAssertionClaims; /**< Optional JSON claims forwarded unchanged to IdWeb for client assertion creation, at most 1 MiB. */
     const char* reserved8; /**< Reserved; must be NULL. */
-} EntraAuthDownstreamApiOptionsOverrides, EntraAuthAuthorizationHeaderOptionsOverrides;
+} IdWebDownstreamApiOptionsOverrides, IdWebAuthorizationHeaderOptionsOverrides;
 
 /**
  * Borrowed header request.
@@ -146,11 +146,11 @@ typedef struct EntraAuthDownstreamApiOptionsOverrides
  * Header and HTTP inputs are peers that embed the same overrides layout.
  * Their correlation IDs are request-local, not part of the shared overrides.
  */
-typedef struct EntraAuthDownstreamAuthorizationHeaderInput
+typedef struct IdWebDownstreamAuthorizationHeaderInput
 {
     const char* correlationId; /**< Optional GUID string; NULL/blank inherits valid context correlation, otherwise generates an ID. Invalid nonblank values generate a fresh ID. */
-    EntraAuthAuthorizationHeaderOptionsOverrides overrides; /**< Embedded token/acquisition settings shared with HTTP inputs. */
-} EntraAuthDownstreamAuthorizationHeaderInput;
+    IdWebAuthorizationHeaderOptionsOverrides overrides; /**< Embedded token/acquisition settings shared with HTTP inputs. */
+} IdWebDownstreamAuthorizationHeaderInput;
 
 /**
  * Borrowed HTTPS request for a named service with configured BaseUrl.
@@ -165,17 +165,17 @@ typedef struct EntraAuthDownstreamAuthorizationHeaderInput
  * ordinary-HTTP fallback. Certificate-related status codes 400/401/403/495/496 retry once;
  * a 401 claims retry uses the selected client and bypasses certificate-result notifications.
  */
-typedef struct EntraAuthDownstreamApiInput
+typedef struct IdWebDownstreamApiInput
 {
     const char* correlationId; /**< Optional GUID string; NULL/blank inherits valid context correlation, otherwise generates an ID. Invalid nonblank values generate a fresh ID. */
     const char* contentType; /**< Optional UTF-8 request media type; content defaults to application/json when present. */
     const char* inputBody; /**< Optional borrowed zero-terminated UTF-8 request body, at most 1 MiB; NULL omits the body. */
     const char* acceptHeader; /**< Optional UTF-8 Accept header value. */
-    EntraAuthDownstreamApiOptionsOverrides overrides; /**< Embedded token/acquisition settings; the acquired header is applied to the initial HTTP request. */
-} EntraAuthDownstreamApiInput;
+    IdWebDownstreamApiOptionsOverrides overrides; /**< Embedded token/acquisition settings; the acquired header is applied to the initial HTTP request. */
+} IdWebDownstreamApiInput;
 
 /**
- * Owned header and metadata from one acquisition; free with EntraAuthFreeDownstreamAuthorizationHeaderResult.
+ * Owned header and metadata from one acquisition; free with IdWebFreeDownstreamAuthorizationHeaderResult.
  * All non-NULL strings are UTF-8 and share the result allocation.
  * On Windows, bindingCertificate is a caller-owned duplicated PCCERT_CONTEXT.
  * Free it separately with CertFreeCertificateContext after native certificate/TLS use has finished.
@@ -183,7 +183,7 @@ typedef struct EntraAuthDownstreamApiInput
  * On other platforms bindingCertificate is NULL; use the downstream API exports for SDK-owned mTLS HTTP.
  * Failures do not return a certificate context.
  */
-typedef struct EntraAuthDownstreamAuthorizationHeaderResult
+typedef struct IdWebDownstreamAuthorizationHeaderResult
 {
     unsigned int httpResponseStatusCode; /**< Operation status for the host response, not observed token-endpoint status; 200 on success. */
     const char* correlationId; /**< Correlation GUID for this operation. */
@@ -194,51 +194,51 @@ typedef struct EntraAuthDownstreamAuthorizationHeaderResult
     const char* longRunningWebApiSessionKey; /**< Effective OBO session key, including an automatically allocated key; NULL when not applicable. Secret; never log. */
     const char* metadata; /**< Optional owned acquisition metadata JSON; format is not contractual and may contain secrets; never log. */
     const char* failureDetails; /**< Optional owned failure diagnostics JSON; NULL on success or when unavailable. Format is not contractual; may contain sensitive data. */
-} EntraAuthDownstreamAuthorizationHeaderResult;
+} IdWebDownstreamAuthorizationHeaderResult;
 
 /**
- * Owned HTTP outcome; free the complete allocation with EntraAuthFreeDownstreamApiResult.
+ * Owned HTTP outcome; free the complete allocation with IdWebFreeDownstreamApiResult.
  * Non-2xx responses retain the response body when available;
  * transport/cancellation may leave response data unavailable.
  */
-typedef struct EntraAuthDownstreamApiResult
+typedef struct IdWebDownstreamApiResult
 {
     unsigned int httpResponseStatusCode; /**< Operation HTTP status, including failures before a downstream response. */
     const char* correlationId; /**< Correlation GUID for this operation. */
     const char* errorDescription; /**< Optional managed type/message or downstream error body; may contain sensitive data. */
     const char* wwwAuthenticate; /**< Owned UTF-8 acquisition challenge for forwarding upstream, or downstream challenge; NULL when absent. */
     const char* downstreamApiResult; /**< Optional owned zero-terminated UTF-8 response body, max 16 MiB. */
-} EntraAuthDownstreamApiResult;
+} IdWebDownstreamApiResult;
 
 /**
  * Receives exactly one owned header result on success or failure, possibly before the async export returns.
  * Runs without facade locks or thread affinity; may reenter APIs, but must not throw or block indefinitely.
  * Keep callback code/context alive through return.
- * @param entraAuthDownstreamAuthorizationHeaderResult Ownership transfers to the host; free with EntraAuthFreeDownstreamAuthorizationHeaderResult.
+ * @param idWebDownstreamAuthorizationHeaderResult Ownership transfers to the host; free with IdWebFreeDownstreamAuthorizationHeaderResult.
  * @param callerContext Unmodified host pointer supplied on submission; never freed by the facade.
  */
-typedef void (*EntraAuthGetAuthorizationHeaderCompletionCallbackFunc)(
-    EntraAuthDownstreamAuthorizationHeaderResult* entraAuthDownstreamAuthorizationHeaderResult, void* callerContext);
+typedef void (*IdWebGetAuthorizationHeaderCompletionCallbackFunc)(
+    IdWebDownstreamAuthorizationHeaderResult* idWebDownstreamAuthorizationHeaderResult, void* callerContext);
 
 /**
  * Receives exactly one owned HTTP result on success or failure, possibly before the async export returns.
  * Runs without facade locks or thread affinity; may reenter APIs, but must not throw or block indefinitely.
  * Keep callback code/context alive through return.
- * @param entraAuthDownstreamApiResult Ownership transfers to the host; free with EntraAuthFreeDownstreamApiResult.
+ * @param idWebDownstreamApiResult Ownership transfers to the host; free with IdWebFreeDownstreamApiResult.
  * @param callerContext Unmodified host pointer supplied on submission; never freed by the facade.
  */
-typedef void (*EntraAuthDownstreamApiCompletionCallbackFunc)(
-    EntraAuthDownstreamApiResult* entraAuthDownstreamApiResult, void* callerContext);
+typedef void (*IdWebDownstreamApiCompletionCallbackFunc)(
+    IdWebDownstreamApiResult* idWebDownstreamApiResult, void* callerContext);
 
 /**
  * Receives an owned, redacted log message without facade locks; delivery may be concurrent.
  * Must not throw or block indefinitely; same-thread recursive delivery is suppressed.
  * Keep callback code/context alive until successful logging unassignment drains delivery.
- * @param managedContext Ownership transfers to the host; free with EntraAuthFreeLogMessageCallbackContext.
+ * @param managedContext Ownership transfers to the host; free with IdWebFreeLogMessageCallbackContext.
  * @param nativeContext Unmodified registration pointer; never freed by the facade.
  */
-typedef void (*EntraAuthLogMessageCallbackFunc)(
-    EntraAuthLogMessageCallbackContext* managedContext, void* nativeContext);
+typedef void (*IdWebLogMessageCallbackFunc)(
+    IdWebLogMessageCallbackContext* managedContext, void* nativeContext);
 
 /**
  * Configures or transactionally replaces the acquisition environment and process-local cache.
@@ -249,15 +249,15 @@ typedef void (*EntraAuthLogMessageCallbackFunc)(
  * Never FreeLibrary/dlclose an initialized Native AOT library.
  * @param configurationJson Required borrowed zero-terminated UTF-8 JSON, at most 1 MiB; valid until return.
  * @param configurationSection Optional borrowed UTF-8 application-section name; NULL selects AzureAd.
- * @return Owned outcome; free with EntraAuthFreeControlResult.
+ * @return Owned outcome; free with IdWebFreeControlResult.
  */
-ENTRA_AUTH_API const EntraAuthControlResult* ENTRA_AUTH_CALLTYPE EntraAuthConfigure(const char* configurationJson, const char* configurationSection);
+IDWEB_API const IdWebControlResult* IDWEB_CALLTYPE IdWebConfigure(const char* configurationJson, const char* configurationSection);
 
 /**
  * Clears and frees a complete control result allocated by this library.
  * @param result Owned control result, or NULL for no action; embedded pointers must not be freed separately.
  */
-ENTRA_AUTH_API void ENTRA_AUTH_CALLTYPE EntraAuthFreeControlResult(const EntraAuthControlResult* result);
+IDWEB_API void IDWEB_CALLTYPE IdWebFreeControlResult(const IdWebControlResult* result);
 
 /**
  * Acquires a token and supported Authorization header synchronously with optional host-authenticated user context.
@@ -267,10 +267,10 @@ ENTRA_AUTH_API void ENTRA_AUTH_CALLTYPE EntraAuthFreeControlResult(const EntraAu
  * @param validationResult Optional exchange context; parsed, not authenticated or decrypted by this API.
  * @param input Required header input; explicit scopes override named scopes.
  * @param downstreamApiName Optional borrowed UTF-8 entry name in DownstreamApis; NULL requires explicit scopes.
- * @return Owned header/outcome; free the complete result with EntraAuthFreeDownstreamAuthorizationHeaderResult.
+ * @return Owned header/outcome; free the complete result with IdWebFreeDownstreamAuthorizationHeaderResult.
  */
-ENTRA_AUTH_API const EntraAuthDownstreamAuthorizationHeaderResult* ENTRA_AUTH_CALLTYPE EntraAuthGetAuthorizationHeader(
-    const EntraAuthValidationResult* validationResult, const EntraAuthDownstreamAuthorizationHeaderInput* input, const char* downstreamApiName);
+IDWEB_API const IdWebDownstreamAuthorizationHeaderResult* IDWEB_CALLTYPE IdWebGetAuthorizationHeader(
+    const IdWebValidationResult* validationResult, const IdWebDownstreamAuthorizationHeaderInput* input, const char* downstreamApiName);
 
 /**
  * Acquires a token and supported Authorization header synchronously without inbound user context.
@@ -278,10 +278,10 @@ ENTRA_AUTH_API const EntraAuthDownstreamAuthorizationHeaderResult* ENTRA_AUTH_CA
  * Configuration selecting OBO fails without falling back; borrowed inputs remain valid until return.
  * @param input Required header input with acquisition options and optional explicit scopes.
  * @param downstreamApiName Optional borrowed UTF-8 entry name in DownstreamApis; NULL requires explicit scopes.
- * @return Owned header/outcome; free with EntraAuthFreeDownstreamAuthorizationHeaderResult.
+ * @return Owned header/outcome; free with IdWebFreeDownstreamAuthorizationHeaderResult.
  */
-ENTRA_AUTH_API const EntraAuthDownstreamAuthorizationHeaderResult* ENTRA_AUTH_CALLTYPE EntraAuthGetAuthorizationHeaderUnauthenticated(
-    const EntraAuthDownstreamAuthorizationHeaderInput* input, const char* downstreamApiName);
+IDWEB_API const IdWebDownstreamAuthorizationHeaderResult* IDWEB_CALLTYPE IdWebGetAuthorizationHeaderUnauthenticated(
+    const IdWebDownstreamAuthorizationHeaderInput* input, const char* downstreamApiName);
 
 /**
  * Acquires a token and synchronously calls a named HTTPS API with optional host-authenticated user context.
@@ -291,10 +291,10 @@ ENTRA_AUTH_API const EntraAuthDownstreamAuthorizationHeaderResult* ENTRA_AUTH_CA
  * @param validationResult Optional exchange context; parsed, not authenticated or decrypted by this API.
  * @param input Required HTTP input; all borrowed UTF-8 strings remain valid until return.
  * @param downstreamApiName Required borrowed UTF-8 DownstreamApis entry name selecting scopes and an HTTPS BaseUrl.
- * @return Owned HTTP/outcome, including UTF-8 response text; free with EntraAuthFreeDownstreamApiResult.
+ * @return Owned HTTP/outcome, including UTF-8 response text; free with IdWebFreeDownstreamApiResult.
  */
-ENTRA_AUTH_API const EntraAuthDownstreamApiResult* ENTRA_AUTH_CALLTYPE EntraAuthCallDownstreamApi(
-    const EntraAuthValidationResult* validationResult, const EntraAuthDownstreamApiInput* input, const char* downstreamApiName);
+IDWEB_API const IdWebDownstreamApiResult* IDWEB_CALLTYPE IdWebCallDownstreamApi(
+    const IdWebValidationResult* validationResult, const IdWebDownstreamApiInput* input, const char* downstreamApiName);
 
 /**
  * Acquires an application token and synchronously calls a named HTTPS API without inbound user context.
@@ -303,10 +303,10 @@ ENTRA_AUTH_API const EntraAuthDownstreamApiResult* ENTRA_AUTH_CALLTYPE EntraAuth
  * Non-2xx results retain the response body when available.
  * @param input Required HTTP input; all borrowed UTF-8 strings remain valid until return.
  * @param downstreamApiName Required borrowed UTF-8 DownstreamApis entry name selecting scopes and an HTTPS BaseUrl.
- * @return Owned HTTP/outcome, including UTF-8 response text; free with EntraAuthFreeDownstreamApiResult.
+ * @return Owned HTTP/outcome, including UTF-8 response text; free with IdWebFreeDownstreamApiResult.
  */
-ENTRA_AUTH_API const EntraAuthDownstreamApiResult* ENTRA_AUTH_CALLTYPE EntraAuthCallDownstreamApiUnauthenticated(
-    const EntraAuthDownstreamApiInput* input, const char* downstreamApiName);
+IDWEB_API const IdWebDownstreamApiResult* IDWEB_CALLTYPE IdWebCallDownstreamApiUnauthenticated(
+    const IdWebDownstreamApiInput* input, const char* downstreamApiName);
 
 /**
  * Submits header acquisition with optional host-authenticated user context, copying inputs before return.
@@ -317,11 +317,11 @@ ENTRA_AUTH_API const EntraAuthDownstreamApiResult* ENTRA_AUTH_CALLTYPE EntraAuth
  * @param downstreamApiName Optional borrowed UTF-8 entry name in DownstreamApis; NULL requires explicit scopes.
  * @param completionCallback Required completion receiving an independently owned header result.
  * @param nativeContext Host pointer returned unchanged; keep it and callback code alive through callback return.
- * Free the callback result with EntraAuthFreeDownstreamAuthorizationHeaderResult.
+ * Free the callback result with IdWebFreeDownstreamAuthorizationHeaderResult.
  */
-ENTRA_AUTH_API void ENTRA_AUTH_CALLTYPE EntraAuthGetAuthorizationHeaderAsync(
-    const EntraAuthValidationResult* validationResult, const EntraAuthDownstreamAuthorizationHeaderInput* input, const char* downstreamApiName,
-    EntraAuthGetAuthorizationHeaderCompletionCallbackFunc completionCallback, void* nativeContext);
+IDWEB_API void IDWEB_CALLTYPE IdWebGetAuthorizationHeaderAsync(
+    const IdWebValidationResult* validationResult, const IdWebDownstreamAuthorizationHeaderInput* input, const char* downstreamApiName,
+    IdWebGetAuthorizationHeaderCompletionCallbackFunc completionCallback, void* nativeContext);
 
 /**
  * Submits header acquisition without inbound user context, copying inputs before return.
@@ -331,11 +331,11 @@ ENTRA_AUTH_API void ENTRA_AUTH_CALLTYPE EntraAuthGetAuthorizationHeaderAsync(
  * @param downstreamApiName Optional borrowed UTF-8 entry name in DownstreamApis; NULL requires explicit scopes.
  * @param completionCallback Required completion receiving an independently owned header result.
  * @param nativeContext Host pointer returned unchanged; keep it and callback code alive through callback return.
- * Free the callback result with EntraAuthFreeDownstreamAuthorizationHeaderResult.
+ * Free the callback result with IdWebFreeDownstreamAuthorizationHeaderResult.
  */
-ENTRA_AUTH_API void ENTRA_AUTH_CALLTYPE EntraAuthGetAuthorizationHeaderUnauthenticatedAsync(
-    const EntraAuthDownstreamAuthorizationHeaderInput* input, const char* downstreamApiName,
-    EntraAuthGetAuthorizationHeaderCompletionCallbackFunc completionCallback, void* nativeContext);
+IDWEB_API void IDWEB_CALLTYPE IdWebGetAuthorizationHeaderUnauthenticatedAsync(
+    const IdWebDownstreamAuthorizationHeaderInput* input, const char* downstreamApiName,
+    IdWebGetAuthorizationHeaderCompletionCallbackFunc completionCallback, void* nativeContext);
 
 /**
  * Submits an authenticated HTTPS call with optional user context, copying UTF-8 strings before return.
@@ -348,11 +348,11 @@ ENTRA_AUTH_API void ENTRA_AUTH_CALLTYPE EntraAuthGetAuthorizationHeaderUnauthent
  * @param downstreamApiName Required borrowed UTF-8 DownstreamApis entry name selecting scopes and an HTTPS BaseUrl.
  * @param completionCallback Required completion receiving an independently owned HTTP result.
  * @param nativeContext Host pointer returned unchanged; keep it and callback code alive through callback return.
- * Free the callback result with EntraAuthFreeDownstreamApiResult.
+ * Free the callback result with IdWebFreeDownstreamApiResult.
  */
-ENTRA_AUTH_API void ENTRA_AUTH_CALLTYPE EntraAuthCallDownstreamApiAsync(
-    const EntraAuthValidationResult* validationResult, const EntraAuthDownstreamApiInput* input, const char* downstreamApiName,
-    EntraAuthDownstreamApiCompletionCallbackFunc completionCallback, void* nativeContext);
+IDWEB_API void IDWEB_CALLTYPE IdWebCallDownstreamApiAsync(
+    const IdWebValidationResult* validationResult, const IdWebDownstreamApiInput* input, const char* downstreamApiName,
+    IdWebDownstreamApiCompletionCallbackFunc completionCallback, void* nativeContext);
 
 /**
  * Submits an authenticated HTTPS call without user context, copying UTF-8 strings before return.
@@ -363,23 +363,23 @@ ENTRA_AUTH_API void ENTRA_AUTH_CALLTYPE EntraAuthCallDownstreamApiAsync(
  * @param downstreamApiName Required borrowed UTF-8 DownstreamApis entry name selecting scopes and an HTTPS BaseUrl.
  * @param completionCallback Required completion receiving an independently owned HTTP result.
  * @param nativeContext Host pointer returned unchanged; keep it and callback code alive through callback return.
- * Free the callback result with EntraAuthFreeDownstreamApiResult.
+ * Free the callback result with IdWebFreeDownstreamApiResult.
  */
-ENTRA_AUTH_API void ENTRA_AUTH_CALLTYPE EntraAuthCallDownstreamApiUnauthenticatedAsync(
-    const EntraAuthDownstreamApiInput* input, const char* downstreamApiName,
-    EntraAuthDownstreamApiCompletionCallbackFunc completionCallback, void* nativeContext);
+IDWEB_API void IDWEB_CALLTYPE IdWebCallDownstreamApiUnauthenticatedAsync(
+    const IdWebDownstreamApiInput* input, const char* downstreamApiName,
+    IdWebDownstreamApiCompletionCallbackFunc completionCallback, void* nativeContext);
 
 /**
  * Clears and frees a complete header result and all its embedded data.
  * @param result Owned header result from this library, or NULL; never pass its embedded strings.
  */
-ENTRA_AUTH_API void ENTRA_AUTH_CALLTYPE EntraAuthFreeDownstreamAuthorizationHeaderResult(const EntraAuthDownstreamAuthorizationHeaderResult* result);
+IDWEB_API void IDWEB_CALLTYPE IdWebFreeDownstreamAuthorizationHeaderResult(const IdWebDownstreamAuthorizationHeaderResult* result);
 
 /**
  * Clears and frees a complete HTTP result, including body and strings.
  * @param result Owned HTTP result from this library, or NULL; never free its embedded fields separately.
  */
-ENTRA_AUTH_API void ENTRA_AUTH_CALLTYPE EntraAuthFreeDownstreamApiResult(const EntraAuthDownstreamApiResult* result);
+IDWEB_API void IDWEB_CALLTYPE IdWebFreeDownstreamApiResult(const IdWebDownstreamApiResult* result);
 
 /**
  * Registers one process-wide logging callback for facade outcomes and managed SDK diagnostics.
@@ -389,23 +389,23 @@ ENTRA_AUTH_API void ENTRA_AUTH_CALLTYPE EntraAuthFreeDownstreamApiResult(const E
  * URLs and provider text. Protect diagnostic output accordingly.
  * @param callback Required callback receiving owned messages; delivery may be concurrent.
  * @param nativeContext Host pointer kept unchanged; retain it/code until successful unassignment drains delivery.
- * @return Owned control result; free with EntraAuthFreeControlResult.
+ * @return Owned control result; free with IdWebFreeControlResult.
  */
-ENTRA_AUTH_API const EntraAuthControlResult* ENTRA_AUTH_CALLTYPE EntraAuthAssignLogMessageCallback(EntraAuthLogMessageCallbackFunc callback, void* nativeContext);
+IDWEB_API const IdWebControlResult* IDWEB_CALLTYPE IdWebAssignLogMessageCallback(IdWebLogMessageCallbackFunc callback, void* nativeContext);
 
 /**
  * Closes log delivery and synchronously drains active logging callbacks before unregistering.
  * Idempotent when unassigned; calls from a logging callback fail.
  * Only successful drain permits retiring callback code/context. Owned messages may outlive unassignment.
- * @return Owned control result; free with EntraAuthFreeControlResult.
+ * @return Owned control result; free with IdWebFreeControlResult.
  */
-ENTRA_AUTH_API const EntraAuthControlResult* ENTRA_AUTH_CALLTYPE EntraAuthUnassignLogMessageCallback();
+IDWEB_API const IdWebControlResult* IDWEB_CALLTYPE IdWebUnassignLogMessageCallback();
 
 /**
  * Clears and frees one callback-owned log message, not the host's nativeContext or registration.
  * @param context Complete owned message from this library, or NULL; callable after unassignment.
  */
-ENTRA_AUTH_API void ENTRA_AUTH_CALLTYPE EntraAuthFreeLogMessageCallbackContext(const EntraAuthLogMessageCallbackContext* context);
+IDWEB_API void IDWEB_CALLTYPE IdWebFreeLogMessageCallbackContext(const IdWebLogMessageCallbackContext* context);
 
 #ifdef __cplusplus
 }
@@ -415,10 +415,10 @@ ENTRA_AUTH_API void ENTRA_AUTH_CALLTYPE EntraAuthFreeLogMessageCallbackContext(c
 #include <objbase.h>
 #else
 #include <cstdlib>
-#endif
+#endif // _WIN32
 
 /** C++ ownership utilities for complete SDK result allocations. */
-namespace EntraAuth
+namespace IdWeb
 {
 /** Releases a complete result using the platform allocator without wiping its contents. */
 template <typename T>
@@ -433,7 +433,7 @@ struct CoTaskMemDeleter
             ::CoTaskMemFree((void*)ptr);
 #else
             free((void*)ptr);
-#endif
+#endif // _WIN32
         }
     }
 };
@@ -446,5 +446,5 @@ template <typename T>
 using ResultPtr = const std::unique_ptr<const T, CoTaskMemDeleter<const T>>;
 
 }
-#endif
-#endif
+#endif // __cplusplus
+#endif // MICROSOFT_IDENTITY_WEB
