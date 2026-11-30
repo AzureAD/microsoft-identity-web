@@ -18,6 +18,21 @@ namespace Microsoft.Identity.Web.Test.Certificates
 {
     public class DefaultCertificateLoaderTests
     {
+        [Fact]
+        public void AzureCredentialsResolveThroughLegacyAssembly()
+        {
+            // Arrange
+            System.Type credentialType = typeof(Azure.Identity.DefaultAzureCredential);
+
+            // Act
+            System.Type? forwardedType = System.Type.GetType(
+                "Azure.Identity.DefaultAzureCredential, Azure.Identity", throwOnError: true);
+
+            // Assert
+            Assert.Same(typeof(Azure.Core.TokenCredential).Assembly, credentialType.Assembly);
+            Assert.Same(credentialType, forwardedType);
+        }
+
         // https://portal.azure.com/#blade/Microsoft_AAD_RegisteredApps/ApplicationMenuBlade/Credentials/appId/a599ce88-0a5f-4a6e-beca-e67d3fc427f4/isMSAApp/
         // [InlineData(CertificateSource.KeyVault, TestConstants.KeyVaultContainer, TestConstants.KeyVaultReference)]
         // [InlineData(CertificateSource.Path, @"c:\temp\WebAppCallingWebApiCert.pfx", "")]
