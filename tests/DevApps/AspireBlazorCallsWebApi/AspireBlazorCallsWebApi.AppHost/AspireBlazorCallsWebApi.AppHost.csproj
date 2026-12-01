@@ -6,11 +6,14 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <UserSecretsId>aff9ebf2-c0d0-4128-b3dd-5e0653a6471d</UserSecretsId>
+    <!-- The sample intentionally uses SDK-provided Dashboard and orchestration packages, not the CLI bundle. -->
+    <NoWarn>$(NoWarn);ASPIRE010</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Aspire.Hosting.AppHost" Version="13.6.5" />
     <!-- Force patched MessagePack to resolve CVE-2026-48109 and CVE-2026-92707 (transitive via Aspire.Hosting → StackExchange.Redis) -->
-    <PackageReference Include="MessagePack" Version="2.5.303" />
+    <PackageReference Include="MessagePack" Version="2.5.307" />
   </ItemGroup>
 
   <ItemGroup>
