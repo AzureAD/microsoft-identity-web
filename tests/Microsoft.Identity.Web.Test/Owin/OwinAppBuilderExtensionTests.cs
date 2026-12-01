@@ -1,13 +1,25 @@
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
+using System;
 using System.Collections.Generic;
 using System.Security.Authentication;
 using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Web;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Identity.Web.OWIN;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Protocols;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.Owin;
+using Microsoft.Owin.Security.Notifications;
+using Microsoft.Owin.Security.OpenIdConnect;
 using NSubstitute;
+using Owin;
 using Xunit;
 
 namespace Microsoft.Identity.Web.Test.Owin
@@ -21,6 +33,101 @@ namespace Microsoft.Identity.Web.Test.Owin
     {
         private const string HomeObjectId = "home-object-id";
         private const string HomeTenantId = "home-tenant-id";
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task WebApp_RejectsSigningKeyFromAnotherTenant(bool useStaticConfiguration)
+        {
+            // Arrange
+            const string clientId = "11111111-1111-1111-1111-111111111111";
+            const string keyTenant = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+            const string otherTenant = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+            const string instance = "https://login.microsoftonline.com/";
+            using var rsa = RSA.Create();
+            rsa.KeySize = 2048;
+            var key = new RsaSecurityKey(rsa) { KeyId = "tenant-key" };
+            var jwk = JsonWebKeyConverter.ConvertFromRSASecurityKey(key);
+            jwk.AdditionalData["issuer"] = $"{instance}{keyTenant}/v2.0";
+            var configuration = new OpenIdConnectConfiguration
+            {
+                Issuer = instance + "{tenantid}/v2.0",
+                JsonWebKeySet = new JsonWebKeySet(),
+            };
+            configuration.JsonWebKeySet.Keys.Add(jwk);
+            configuration.SigningKeys.Add(jwk);
+            IConfigurationManager<OpenIdConnectConfiguration> manager = useStaticConfiguration
+                ? new StaticConfigurationManager<OpenIdConnectConfiguration>(configuration)
+                : new ConfigurationManager<OpenIdConnectConfiguration>(
+                    instance + "organizations/v2.0/.well-known/openid-configuration",
+                    new TestConfigurationRetriever(configuration));
+            var app = Substitute.For<IAppBuilder>();
+            OpenIdConnectAuthenticationOptions? options = null;
+            bool existingHandlerCalled = false;
+            app.AddMicrosoftIdentityWebApp(new TestOwinFactory(clientId), updateOptions: configured =>
+            {
+                options = configured;
+                configured.ConfigurationManager = manager;
+                configured.Notifications.MessageReceived = _ =>
+                {
+                    existingHandlerCalled = true;
+                    return Task.CompletedTask;
+                };
+            });
+            Assert.NotNull(options);
+
+            // Act
+            await options.Notifications.MessageReceived(
+                new MessageReceivedNotification<OpenIdConnectMessage, OpenIdConnectAuthenticationOptions>(
+                    new OwinContext(), options));
+            var parameters = options.TokenValidationParameters.Clone();
+            parameters.ValidAudience = clientId;
+            parameters.ValidIssuer = configuration.Issuer;
+            parameters.IssuerSigningKey = jwk;
+            var handler = new JsonWebTokenHandler();
+            string Token(string tenant) => handler.CreateToken(new SecurityTokenDescriptor
+            {
+                Issuer = $"{instance}{tenant}/v2.0",
+                Audience = clientId,
+                Expires = DateTime.UtcNow.AddMinutes(5),
+                Claims = new Dictionary<string, object> { ["tid"] = tenant, ["ver"] = "2.0" },
+                SigningCredentials = new SigningCredentials(key, SecurityAlgorithms.RsaSha256),
+            });
+
+            // Assert
+            Assert.True(existingHandlerCalled);
+            Assert.NotNull(parameters.ConfigurationManager);
+            var exception = Assert.ThrowsAny<SecurityTokenException>(() =>
+                options.SecurityTokenValidator.ValidateToken(Token(otherTenant), parameters, out _));
+            Assert.Contains("IDX40005", exception.Message, StringComparison.Ordinal);
+            var principal = options.SecurityTokenValidator.ValidateToken(Token(keyTenant), parameters, out _);
+            Assert.NotNull(principal.Identity);
+            Assert.True(principal.Identity.IsAuthenticated);
+        }
+
+        private sealed class TestOwinFactory : OwinTokenAcquirerFactory
+        {
+            public TestOwinFactory(string clientId)
+            {
+                Configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["AzureAd:Instance"] = "https://login.microsoftonline.com/",
+                    ["AzureAd:TenantId"] = "organizations",
+                    ["AzureAd:ClientId"] = clientId,
+                }).Build();
+            }
+        }
+
+        private sealed class TestConfigurationRetriever : IConfigurationRetriever<OpenIdConnectConfiguration>
+        {
+            private readonly OpenIdConnectConfiguration _configuration;
+
+            public TestConfigurationRetriever(OpenIdConnectConfiguration configuration) => _configuration = configuration;
+
+            public Task<OpenIdConnectConfiguration> GetConfigurationAsync(
+                string address, IDocumentRetriever retriever, CancellationToken cancellationToken)
+                => Task.FromResult(_configuration);
+        }
 
         [Fact]
         public void HomeAccountIdentifier_NoSession_StampsRedeemedValuesOnIdentity()
