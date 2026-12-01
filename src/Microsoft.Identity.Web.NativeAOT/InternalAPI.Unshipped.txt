@@ -1,8 +1,38 @@
 #nullable enable
 Microsoft.Identity.Web.NativeAOT.Entrypoint
+Microsoft.Identity.Web.NativeAOT.NativeConfigurationProvider
+Microsoft.Identity.Web.NativeAOT.NativeControlErrorCode
+Microsoft.Identity.Web.NativeAOT.NativeControlErrorCode.CallbackError = 200 -> Microsoft.Identity.Web.NativeAOT.NativeControlErrorCode
+Microsoft.Identity.Web.NativeAOT.NativeControlErrorCode.ConfigurationError = 100 -> Microsoft.Identity.Web.NativeAOT.NativeControlErrorCode
+Microsoft.Identity.Web.NativeAOT.NativeControlErrorCode.Success = 0 -> Microsoft.Identity.Web.NativeAOT.NativeControlErrorCode
 Microsoft.Identity.Web.NativeAOT.NativeEnvironment
-Microsoft.Identity.Web.NativeAOT.NativeEnvironment.NativeEnvironment() -> void
+Microsoft.Identity.Web.NativeAOT.NativeEnvironment.Configuration.get -> Microsoft.Extensions.Configuration.IConfigurationRoot!
 Microsoft.Identity.Web.NativeAOT.NativeEnvironment.Dispose() -> void
+Microsoft.Identity.Web.NativeAOT.NativeEnvironment.NativeEnvironment(string! json, string! sectionName, Microsoft.Identity.Web.NativeAOT.NativeLogCallbacks! logging) -> void
+Microsoft.Identity.Web.NativeAOT.NativeEnvironment.Services.get -> Microsoft.Extensions.DependencyInjection.ServiceProvider!
+Microsoft.Identity.Web.NativeAOT.NativeLogCallbacks
+Microsoft.Identity.Web.NativeAOT.NativeLogCallbacks.Assign(System.Action<Microsoft.Extensions.Logging.LogLevel, string!>! callback) -> void
+Microsoft.Identity.Web.NativeAOT.NativeLogCallbacks.ConfigurationCompleted(bool success) -> void
+Microsoft.Identity.Web.NativeAOT.NativeLogCallbacks.Dispatch(Microsoft.Extensions.Logging.LogLevel level, string! message) -> void
+Microsoft.Identity.Web.NativeAOT.NativeLogCallbacks.EnvironmentDisposalFailed() -> void
+Microsoft.Identity.Web.NativeAOT.NativeLogCallbacks.IsAssigned.get -> bool
+Microsoft.Identity.Web.NativeAOT.NativeLogCallbacks.NativeLogCallbacks() -> void
+Microsoft.Identity.Web.NativeAOT.NativeLogCallbacks.Unassign() -> void
+Microsoft.Identity.Web.NativeAOT.NativeLogRedactor
+Microsoft.Identity.Web.NativeAOT.NativeLogRedactor.NativeLogRedactor() -> void
 Microsoft.Identity.Web.NativeAOT.NativeRuntime
-Microsoft.Identity.Web.NativeAOT.NativeRuntime.NativeRuntime() -> void
-Microsoft.Identity.Web.NativeAOT.NativeRuntime.Configure() -> void
+Microsoft.Identity.Web.NativeAOT.NativeRuntime.Configure(string! json, string! sectionName) -> void
+Microsoft.Identity.Web.NativeAOT.NativeRuntime.Environment.get -> Microsoft.Identity.Web.NativeAOT.NativeEnvironment!
+Microsoft.Identity.Web.NativeAOT.NativeRuntime.NativeRuntime(Microsoft.Identity.Web.NativeAOT.NativeLogCallbacks! logging) -> void
+Microsoft.Identity.Web.NativeAOT.NativeSdkLogger
+Microsoft.Identity.Web.NativeAOT.NativeSdkLogger.BeginScope<TState>(TState state) -> System.IDisposable?
+Microsoft.Identity.Web.NativeAOT.NativeSdkLogger.IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) -> bool
+Microsoft.Identity.Web.NativeAOT.NativeSdkLogger.Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId, TState state, System.Exception? exception, System.Func<TState, System.Exception?, string!>! formatter) -> void
+Microsoft.Identity.Web.NativeAOT.NativeSdkLogger.NativeSdkLogger(Microsoft.Identity.Web.NativeAOT.NativeLogCallbacks! logging, string! categoryName) -> void
+Microsoft.Identity.Web.NativeAOT.NativeSdkLoggerProvider
+Microsoft.Identity.Web.NativeAOT.NativeSdkLoggerProvider.CreateLogger(string! categoryName) -> Microsoft.Extensions.Logging.ILogger!
+Microsoft.Identity.Web.NativeAOT.NativeSdkLoggerProvider.Dispose() -> void
+Microsoft.Identity.Web.NativeAOT.NativeSdkLoggerProvider.NativeSdkLoggerProvider(Microsoft.Identity.Web.NativeAOT.NativeLogCallbacks! logging) -> void
+override Microsoft.Identity.Web.NativeAOT.NativeLogRedactor.GetRedactedLength(System.ReadOnlySpan<char> input) -> int
+override Microsoft.Identity.Web.NativeAOT.NativeLogRedactor.Redact(System.ReadOnlySpan<char> source, System.Span<char> destination) -> int
+static Microsoft.Identity.Web.NativeAOT.NativeConfigurationProvider.Parse(string! json) -> Microsoft.Extensions.Configuration.IConfigurationRoot!

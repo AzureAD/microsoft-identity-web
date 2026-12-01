@@ -12,7 +12,8 @@ namespace Microsoft.Identity.Web.NativeAOT;
 public unsafe struct NativeLogMessageCallbackContext
 {
     /// <summary>
-    /// Redacted zero-terminated UTF-8 diagnostic text stored in the context allocation.
+    /// Zero-terminated UTF-8 facade or managed SDK diagnostic text stored in the context allocation.
+    /// Classified SDK values are redacted; unclassified text may still contain sensitive data.
     /// </summary>
     public byte* Message;
 
