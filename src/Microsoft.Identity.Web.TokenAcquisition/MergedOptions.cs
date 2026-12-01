@@ -102,6 +102,7 @@ namespace Microsoft.Identity.Web
         internal static void UpdateMergedOptionsFromMicrosoftIdentityOptions(MicrosoftIdentityOptions microsoftIdentityOptions, MergedOptions mergedOptions)
         {
             mergedOptions.UseFastUnboundedCache |= microsoftIdentityOptions.UseFastUnboundedCache;
+            mergedOptions.DisableInstanceDiscovery |= microsoftIdentityOptions.DisableInstanceDiscovery;
             mergedOptions.PartitionAppTokenCacheByAudience |= microsoftIdentityOptions.PartitionAppTokenCacheByAudience;
 
 #if NET5_0_OR_GREATER
