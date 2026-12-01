@@ -25,7 +25,7 @@
 
   <ItemGroup>
     <!-- Exercise the credential types in Azure.Core alongside Certificate's transitive Azure.Identity dependency. -->
-    <PackageReference Include="Azure.Core" Version="1.53.0" />
+    <PackageReference Include="Azure.Core" Version="1.53.0" Condition="'$(TargetFramework)' == 'net10.0'" />
     <PackageReference Include="coverlet.collector" Version="$(CoverletCollectorVersion)">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
