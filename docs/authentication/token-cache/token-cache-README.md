@@ -358,6 +358,18 @@ app.UseAuthorization();
 
 ## Advanced Configuration
 
+### OBO Cache Upgrade Guidance
+
+Starting with 4.18.0, composite on-behalf-of (OBO) requests partition access and refresh tokens by SHA-256 hashes of the effective `assertion` and `sub_assertion` values, after configuration and request parameters are merged. Repeating the same assertion pair can reuse its cached tokens; changing either assertion selects a separate partition.
+
+For long-running OBO sessions:
+
+- Reinitialize sessions created before upgrading by making a token acquisition call with a validated incoming user token and the session's `LongRunningWebApiSessionKey`. This applies to both ordinary and composite OBO sessions.
+- For composite OBO sessions, also provide the same `assertion` and `sub_assertion` values in `ExtraQueryParameters` on subsequent calls, including calls that resume without an incoming user token.
+- Resuming a legacy session or selecting a partition that has not been initialized throws `MsalClientException` with error code `obo_cache_key_not_in_cache_error`. Reinitialize using a validated incoming user token and the intended assertion pair; do not retry using another caller's assertions.
+
+Ordinary OBO requests that do not use long-running sessions retain their existing cache behavior.
+
 ### L1 Cache Control
 
 The L1 (in-memory) cache improves performance when using distributed caches:
