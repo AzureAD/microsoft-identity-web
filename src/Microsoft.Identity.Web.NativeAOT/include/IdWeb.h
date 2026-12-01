@@ -8,7 +8,7 @@
  * @file
  * Each complete control, log, header or HTTP result is one allocation containing all its data.
  * Its returned pointer is the allocation base: CoTaskMemFree on Windows or free on Linux can release it directly.
- * Direct system deallocation and IdWeb::ResultPtr (C++) do not wipe secrets; matching SDK free exports do.
+ * SDK free exports, direct system deallocation and IdWeb::ResultPtr (C++) do not wipe allocation contents.
  * Never free embedded strings or bodies separately, or assume payload immediately follows the struct.
  * Use the matching SDK header and library.
  * Initialize every input field; {0} in C or {} in C++ supplies zero values and NULL pointers.
@@ -254,7 +254,7 @@ typedef void (*IdWebLogMessageCallbackFunc)(
 IDWEB_API const IdWebControlResult* IDWEB_CALLTYPE IdWebConfigure(const char* configurationJson, const char* configurationSection);
 
 /**
- * Clears and frees a complete control result allocated by this library.
+ * Frees a complete control result allocated by this library without wiping its contents.
  * @param result Owned control result, or NULL for no action; embedded pointers must not be freed separately.
  */
 IDWEB_API void IDWEB_CALLTYPE IdWebFreeControlResult(const IdWebControlResult* result);
@@ -370,13 +370,13 @@ IDWEB_API void IDWEB_CALLTYPE IdWebCallDownstreamApiUnauthenticatedAsync(
     IdWebDownstreamApiCompletionCallbackFunc completionCallback, void* nativeContext);
 
 /**
- * Clears and frees a complete header result and all its embedded data.
+ * Frees a complete header result and all its embedded data without wiping its contents.
  * @param result Owned header result from this library, or NULL; never pass its embedded strings.
  */
 IDWEB_API void IDWEB_CALLTYPE IdWebFreeDownstreamAuthorizationHeaderResult(const IdWebDownstreamAuthorizationHeaderResult* result);
 
 /**
- * Clears and frees a complete HTTP result, including body and strings.
+ * Frees a complete HTTP result, including body and strings, without wiping its contents.
  * @param result Owned HTTP result from this library, or NULL; never free its embedded fields separately.
  */
 IDWEB_API void IDWEB_CALLTYPE IdWebFreeDownstreamApiResult(const IdWebDownstreamApiResult* result);
@@ -402,7 +402,7 @@ IDWEB_API const IdWebControlResult* IDWEB_CALLTYPE IdWebAssignLogMessageCallback
 IDWEB_API const IdWebControlResult* IDWEB_CALLTYPE IdWebUnassignLogMessageCallback();
 
 /**
- * Clears and frees one callback-owned log message, not the host's nativeContext or registration.
+ * Frees one callback-owned log message without wiping it, not the host's nativeContext or registration.
  * @param context Complete owned message from this library, or NULL; callable after unassignment.
  */
 IDWEB_API void IDWEB_CALLTYPE IdWebFreeLogMessageCallbackContext(const IdWebLogMessageCallbackContext* context);

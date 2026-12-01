@@ -52,7 +52,6 @@ public static unsafe partial class Entrypoint
     {
         if (result is not null)
         {
-            new Span<byte>(result, sizeof(T)).Clear();
             Marshal.FreeCoTaskMem((IntPtr)result);
         }
     }

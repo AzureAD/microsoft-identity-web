@@ -101,9 +101,9 @@ result with the matching export. Synchronous exports return read-only
 | Configuration/control | `IdWebFreeControlResult` |
 | Log message | `IdWebFreeLogMessageCallbackContext` |
 
-Prefer the matching free exports for SDK-managed cleanup. Alternatively,
-`CoTaskMemFree` on Windows, `free` on Linux or C++ `IdWeb::ResultPtr<T>`
-releases it **without wiping**.
+The matching free exports release the allocation without wiping its contents.
+Alternatively, use `CoTaskMemFree` on Windows, `free` on Linux or C++
+`IdWeb::ResultPtr<T>`; these also release it without wiping.
 Never free embedded pointers separately. Returned Windows
 binding certificates have independent ownership, described below.
 
