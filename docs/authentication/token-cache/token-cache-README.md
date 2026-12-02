@@ -358,6 +358,18 @@ app.UseAuthorization();
 
 ## Advanced Configuration
 
+### OBO Cache Upgrade Guidance
+
+Starting with 4.18.0, on-behalf-of (OBO) token cache handling has been updated. Existing long-running sessions require reinitialization after upgrading.
+
+For long-running OBO sessions:
+
+- Reinitialize sessions created before upgrading by making a token acquisition call with a validated incoming user token and the session's `LongRunningWebApiSessionKey`. This applies to both ordinary and composite OBO sessions.
+- For composite OBO sessions, also provide the same `assertion` and `sub_assertion` values in `ExtraQueryParameters` on subsequent calls, including calls that resume without an incoming user token.
+- If a session has no matching cached state, token acquisition throws `MsalClientException` with error code `obo_cache_key_not_in_cache_error`. Reinitialize using a validated incoming user token and the original request parameters.
+
+Ordinary OBO requests that do not use long-running sessions retain their existing cache behavior.
+
 ### L1 Cache Control
 
 The L1 (in-memory) cache improves performance when using distributed caches:

@@ -10,6 +10,7 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Linq;
 using System.Net.Http;
 using System.Security.Claims;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
@@ -1985,6 +1986,17 @@ namespace Microsoft.Identity.Web
                             // Check assertion and sub_assertion passed from merging extra query parameters to ensure they do not contain unsupported character(s).
                             CheckAssertionsForInjectionAttempt(assertion, subAssertion);
 
+                            // Cache hits bypass the request callback, so bind both token caches to the effective assertions.
+                            using (var sha256 = SHA256.Create())
+                            {
+                                builder.WithCachePartitionKey("idweb_obo_assertion",
+                                    Convert.ToBase64String(sha256.ComputeHash(Encoding.UTF8.GetBytes(assertion))),
+                                    partitionRefreshToken: true);
+                                builder.WithCachePartitionKey("idweb_obo_sub_assertion",
+                                    Convert.ToBase64String(sha256.ComputeHash(Encoding.UTF8.GetBytes(subAssertion))),
+                                    partitionRefreshToken: true);
+                            }
+
                             builder.OnBeforeTokenRequest((data) =>
                             {
                                 // Replace the assertion and adds sub_assertion with the values from the extra query parameters
@@ -2020,6 +2032,12 @@ namespace Microsoft.Identity.Web
                     {
                         builder.WithSignedHttpRequestProofOfPossession(tokenAcquisitionOptions.PoPConfiguration);
                     }
+                }
+
+                // Require refresh-token partition matching even when a session resumes without composite assertions.
+                if (!string.IsNullOrEmpty(tokenAcquisitionOptions?.LongRunningWebApiSessionKey))
+                {
+                    builder.WithCachePartitionKey("idweb_obo_session", "v1", partitionRefreshToken: true);
                 }
 
                 if (mergedOptions.AgentContext is { } agentContext)
