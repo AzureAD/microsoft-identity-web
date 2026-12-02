@@ -685,7 +685,7 @@ namespace Microsoft.Identity.Web.Test
         public async Task OrdinaryObo_DoesNotReuseLegacyCompositeToken(bool provideOptions)
         {
             // Arrange
-            var test = CreateCompositeOboTest();
+            var test = CreateCompositeOboTest(options => options.ExtraQueryParameters = new Dictionary<string, string>());
             const string scope = "https://graph.microsoft.com/.default";
             string incomingToken = (string)((ClaimsIdentity)test.User.Identity!).BootstrapContext!;
             var application = await ((IConfidentialClientApplicationProvider)test.Acquisition)
@@ -728,6 +728,41 @@ namespace Microsoft.Identity.Web.Test
             Assert.Equal(ordinary.AccessToken, cached.AccessToken);
             Assert.Equal(TokenSource.Cache, cached.AuthenticationResultMetadata.TokenSource);
             Assert.DoesNotContain("sub_assertion", ordinaryHandler.ActualRequestPostData.Keys);
+            test.Http.Dispose();
+        }
+
+        [Fact]
+        public async Task OrdinaryObo_DoesNotReuseLegacyCompositeTokenWithNonePartitions()
+        {
+            // Arrange
+            var test = CreateCompositeOboTest(options => options.ExtraQueryParameters = new Dictionary<string, string>());
+            const string scope = "https://graph.microsoft.com/.default";
+            string incomingToken = (string)((ClaimsIdentity)test.User.Identity!).BootstrapContext!;
+            var application = await ((IConfidentialClientApplicationProvider)test.Acquisition)
+                .GetConfidentialClientApplicationAsync();
+            test.Http.AddMockHandler(MockHttpCreator.CreateLrOboTokenHandler(scope, "legacy-composite-token"));
+            await application.AcquireTokenOnBehalfOf(new[] { scope }, new UserAssertion(incomingToken))
+                .WithExtraQueryParameters(new Dictionary<string, (string value, bool includeInCacheKey)>
+                {
+                    ["idweb_obo_assertion"] = ("none", true),
+                    ["idweb_obo_sub_assertion"] = ("none", true),
+                })
+                .ExecuteAsync();
+
+            var ordinaryHandler = MockHttpCreator.CreateLrOboTokenHandler(scope, "ordinary-token");
+            ordinaryHandler.ExpectedPostData = new Dictionary<string, string>
+            {
+                ["assertion"] = incomingToken,
+            };
+            test.Http.AddMockHandler(ordinaryHandler);
+
+            // Act
+            var ordinary = await test.Acquisition.GetAuthenticationResultForUserAsync(new[] { scope },
+                user: test.User, tokenAcquisitionOptions: new TokenAcquisitionOptions());
+
+            // Assert
+            Assert.Equal("ordinary-token", ordinary.AccessToken);
+            Assert.Equal(TokenSource.IdentityProvider, ordinary.AuthenticationResultMetadata.TokenSource);
             test.Http.Dispose();
         }
 

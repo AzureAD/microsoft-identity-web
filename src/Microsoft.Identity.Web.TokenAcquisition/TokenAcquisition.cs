@@ -2032,8 +2032,8 @@ namespace Microsoft.Identity.Web
                 }
 
                 // Apply reserved components last, including for ordinary requests, to exclude legacy entries and caller overrides.
-                builder.WithCachePartitionKey("idweb_obo_assertion", assertionCachePartition, partitionRefreshToken: true);
-                builder.WithCachePartitionKey("idweb_obo_sub_assertion", subAssertionCachePartition, partitionRefreshToken: true);
+                builder.WithCachePartitionKey("idweb_obo_assertion_v2", assertionCachePartition, partitionRefreshToken: true);
+                builder.WithCachePartitionKey("idweb_obo_sub_assertion_v2", subAssertionCachePartition, partitionRefreshToken: true);
 
                 if (mergedOptions.AgentContext is { } agentContext)
                 {
