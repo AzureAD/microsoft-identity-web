@@ -34,7 +34,7 @@ namespace Microsoft.Identity.Web
         /// <returns>A clone of the options.</returns>
         public new TokenAcquisitionOptions Clone()
         {
-            return new TokenAcquisitionOptions
+            var clone = new TokenAcquisitionOptions
             {
                 Tenant = Tenant,
                 UserFlow = UserFlow,
@@ -54,6 +54,11 @@ namespace Microsoft.Identity.Web
                     ? new Dictionary<string, string>(CachePartitionKeys)
                     : null
             };
+
+            // Preserve option-based flow selections (such as IWA) without sharing dictionary containers.
+            OptionsDictionaryCloner.Copy(this, clone);
+
+            return clone;
         }
     }
 }

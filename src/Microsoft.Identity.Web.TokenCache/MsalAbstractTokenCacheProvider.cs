@@ -246,9 +246,16 @@ namespace Microsoft.Identity.Web.TokenCacheProviders
         /// Method to be overridden by concrete cache serializers to express the suggested key.
         /// </summary>
         /// <param name="args">Parameters used by MSAL call</param>
-        /// <returns>A string that contains the cache key suggested by MSAL.NET.</returns>
+        /// <returns>The cache key suggested by MSAL.NET, or the home account identifier
+        /// when a public-client notification identifies an account without a suggested key.</returns>
         public virtual string GetSuggestedCacheKey(TokenCacheNotificationArgs args)
         {
+            // Public-client IWA writes do not have a suggested key, but identify the account.
+            if (string.IsNullOrEmpty(args.SuggestedCacheKey) && args.Account is not null)
+            {
+                return args.Account.HomeAccountId.Identifier;
+            }
+
             return args.SuggestedCacheKey;
         }
     }

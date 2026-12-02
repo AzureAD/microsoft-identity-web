@@ -14,6 +14,44 @@ namespace Microsoft.Identity.Web
     public static class TokenAcquirerExtensions
     {
         /// <summary>
+        /// Selects MSAL's Integrated Windows Authentication (IWA) flow for subsequent
+        /// user token acquisition using the current Windows identity.
+        /// </summary>
+        /// <param name="options">The token acquisition options to modify.</param>
+        /// <param name="username">Optional user principal name hint for the current Windows user.
+        /// This does not select or impersonate another Windows identity.</param>
+        /// <returns>The modified options for use with user token acquisition.</returns>
+        /// <remarks>
+        /// MSAL deprecates IWA in favor of Windows Web Account Manager (WAM) for new desktop
+        /// applications. This option supports existing IWA deployments without interactive fallback.
+        /// Requires a public-client-enabled application,
+        /// prior delegated consent, and a tenant-specific or organizations authority.
+        /// No client secret or certificate is needed. MSAL's platform and federation requirements
+        /// apply. IWA cannot satisfy interactive consent, MFA, or Conditional Access challenges;
+        /// these are surfaced as <see cref="MicrosoftIdentityWebChallengeUserException"/>.
+        /// Each request performs IWA rather than selecting a cached account by username.
+        /// The configured user token cache receives the acquired tokens.
+        /// </remarks>
+        /// <example>
+        /// <code>
+        /// var options = new AcquireTokenOptions()
+        ///     .WithIntegratedWindowsAuthentication("user@contoso.com");
+        /// var result = await tokenAcquirer.GetTokenForUserAsync(scopes, options);
+        /// </code>
+        /// </example>
+        public static AcquireTokenOptions WithIntegratedWindowsAuthentication(
+            this AcquireTokenOptions options,
+            string? username = null)
+        {
+            _ = Throws.IfNull(options);
+
+            options.ExtraParameters ??= new Dictionary<string, object>();
+            options.ExtraParameters[Constants.IntegratedWindowsAuthenticationKey] = username ?? string.Empty;
+
+            return options;
+        }
+
+        /// <summary>
         /// Used to exchange a client assertion for a token.
         /// </summary>
         /// <param name="tokenAcquirer">Token acquirer from which to get a Federation Identity Credential

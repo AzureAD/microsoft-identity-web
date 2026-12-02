@@ -306,6 +306,8 @@ namespace Microsoft.Identity.Web
 
         internal const string ExtraBodyParametersKey = "EXTRA_BODY_PARAMETERS";
 
+        internal const string IntegratedWindowsAuthenticationKey = "Microsoft.Identity.Web.IntegratedWindowsAuthentication";
+
         // Blazor challenge URI
         /*
          * Used by Microsoft.Identity.Web

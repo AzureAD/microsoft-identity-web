@@ -415,6 +415,27 @@ namespace Microsoft.Identity.Web
                 tokenAcquisitionOptions.ExtraParameters[Constants.ExtensionOptionsServiceProviderKey] = _serviceProvider;
             }
 
+            if (tokenAcquisitionOptions?.ExtraParameters?.TryGetValue(
+                Constants.IntegratedWindowsAuthenticationKey, out object? iwaUsername) == true)
+            {
+                if (iwaUsername is not string username)
+                {
+                    throw new ArgumentException("The Integrated Windows Authentication username hint must be a string.", nameof(tokenAcquisitionOptions));
+                }
+
+                try
+                {
+                    AuthenticationResult result = await GetAuthenticationResultByIntegratedWindowsAuthenticationAsync(
+                        scopes, tenantId, userFlow, mergedOptions, tokenAcquisitionOptions, username).ConfigureAwait(false);
+                    LogAuthResult(result);
+                    return result;
+                }
+                catch (MsalUiRequiredException ex)
+                {
+                    throw new MicrosoftIdentityWebChallengeUserException(ex, scopes.ToArray(), userFlow);
+                }
+            }
+
             // Detect agentic User FIC flow early — before building the blueprint CCA.
             // Agent CCAs are built via the unified builder path with their own ClientId,
             // so the blueprint CCA is only built lazily (inside the assertion callback)
@@ -947,6 +968,11 @@ namespace Microsoft.Identity.Web
             int retryCount)
         {
             _ = Throws.IfNull(scope);
+
+            if (tokenAcquisitionOptions?.ExtraParameters?.ContainsKey(Constants.IntegratedWindowsAuthenticationKey) == true)
+            {
+                throw new NotSupportedException("Integrated Windows Authentication is only supported for user token acquisition.");
+            }
 
             if (!scope.EndsWith("/.default", true, CultureInfo.InvariantCulture))
             {
