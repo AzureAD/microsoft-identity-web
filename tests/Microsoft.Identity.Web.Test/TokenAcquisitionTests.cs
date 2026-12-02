@@ -623,9 +623,11 @@ namespace Microsoft.Identity.Web.Test
         }
 
         [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public async Task CompositeObo_EffectiveAssertionsPartitionCachedTokens(bool changePrimaryAssertion)
+        [InlineData(false, false)]
+        [InlineData(true, false)]
+        [InlineData(false, true)]
+        [InlineData(true, true)]
+        public async Task CompositeObo_EffectiveAssertionsPartitionCachedTokens(bool changePrimaryAssertion, bool overridePartitionKey)
         {
             // Arrange
             var test = CreateCompositeOboTest();
@@ -634,13 +636,23 @@ namespace Microsoft.Identity.Web.Test
             var optionsB = CreateCompositeOboOptions(
                 changePrimaryAssertion ? "subject-b" : "subject-a",
                 changePrimaryAssertion ? "actor-a" : "actor-b");
+            string component = changePrimaryAssertion ? "idweb_obo_assertion" : "idweb_obo_sub_assertion";
+            if (overridePartitionKey)
+            {
+                optionsA.ExtraQueryParameters![component] = "fixed-partition";
+                optionsB.ExtraQueryParameters![component] = "fixed-partition";
+            }
             Task<AuthenticationResult> AcquireAsync(TokenAcquisitionOptions options) =>
                 test.Acquisition.GetAuthenticationResultForUserAsync(new[] { scope },
                     user: test.User, tokenAcquisitionOptions: options);
             foreach (var request in new[] { (Options: optionsA, Token: "token-a"), (Options: optionsB, Token: "token-b") })
             {
                 var handler = MockHttpCreator.CreateLrOboTokenHandler(scope, request.Token);
-                handler.ExpectedPostData = request.Options.ExtraQueryParameters!;
+                handler.ExpectedPostData = new Dictionary<string, string>
+                {
+                    ["assertion"] = request.Options.ExtraQueryParameters!["assertion"],
+                    ["sub_assertion"] = request.Options.ExtraQueryParameters["sub_assertion"],
+                };
                 test.Http.AddMockHandler(handler);
             }
 
@@ -659,15 +671,76 @@ namespace Microsoft.Identity.Web.Test
             Assert.Equal(TokenSource.Cache, cachedA.AuthenticationResultMetadata.TokenSource);
             Assert.Equal(TokenSource.Cache, cachedB.AuthenticationResultMetadata.TokenSource);
             Assert.Equal("actor-a", optionsA.ExtraQueryParameters!["sub_assertion"]);
+            if (overridePartitionKey)
+            {
+                Assert.Equal("fixed-partition", optionsA.ExtraQueryParameters[component]);
+                Assert.Equal("fixed-partition", optionsB.ExtraQueryParameters![component]);
+            }
             test.Http.Dispose();
         }
 
         [Theory]
-        [InlineData(false, false)]
-        [InlineData(true, false)]
-        [InlineData(false, true)]
-        [InlineData(true, true)]
-        public async Task CompositeObo_DoesNotShareOrdinaryOboCacheEntries(bool compositeFirst, bool longRunning)
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task OrdinaryObo_DoesNotReuseLegacyCompositeToken(bool provideOptions)
+        {
+            // Arrange
+            var test = CreateCompositeOboTest();
+            const string scope = "https://graph.microsoft.com/.default";
+            string incomingToken = (string)((ClaimsIdentity)test.User.Identity!).BootstrapContext!;
+            var application = await ((IConfidentialClientApplicationProvider)test.Acquisition)
+                .GetConfidentialClientApplicationAsync();
+            var legacyHandler = MockHttpCreator.CreateLrOboTokenHandler(scope, "legacy-composite-token");
+            legacyHandler.ExpectedPostData = new Dictionary<string, string>
+            {
+                ["assertion"] = "legacy-subject",
+                ["sub_assertion"] = "legacy-actor",
+            };
+            test.Http.AddMockHandler(legacyHandler);
+            // Reproduce the old body substitution without adding assertion cache partitions.
+            var legacy = await application.AcquireTokenOnBehalfOf(new[] { scope }, new UserAssertion(incomingToken))
+                .OnBeforeTokenRequest(data =>
+                {
+                    data.BodyParameters["assertion"] = "legacy-subject";
+                    data.BodyParameters["sub_assertion"] = "legacy-actor";
+                    return Task.CompletedTask;
+                })
+                .ExecuteAsync();
+            var ordinaryHandler = MockHttpCreator.CreateLrOboTokenHandler(scope, "ordinary-token");
+            ordinaryHandler.ExpectedPostData = new Dictionary<string, string>
+            {
+                ["assertion"] = incomingToken,
+            };
+            test.Http.AddMockHandler(ordinaryHandler);
+            TokenAcquisitionOptions? options = provideOptions ? new TokenAcquisitionOptions() : null;
+            Task<AuthenticationResult> AcquireAsync() =>
+                test.Acquisition.GetAuthenticationResultForUserAsync(new[] { scope },
+                    user: test.User, tokenAcquisitionOptions: options);
+
+            // Act
+            var ordinary = await AcquireAsync();
+            var cached = await AcquireAsync();
+
+            // Assert
+            Assert.Equal("legacy-composite-token", legacy.AccessToken);
+            Assert.Equal("ordinary-token", ordinary.AccessToken);
+            Assert.Equal(TokenSource.IdentityProvider, ordinary.AuthenticationResultMetadata.TokenSource);
+            Assert.Equal(ordinary.AccessToken, cached.AccessToken);
+            Assert.Equal(TokenSource.Cache, cached.AuthenticationResultMetadata.TokenSource);
+            Assert.DoesNotContain("sub_assertion", ordinaryHandler.ActualRequestPostData.Keys);
+            test.Http.Dispose();
+        }
+
+        [Theory]
+        [InlineData(false, false, false)]
+        [InlineData(true, false, false)]
+        [InlineData(false, true, false)]
+        [InlineData(true, true, false)]
+        [InlineData(false, false, true)]
+        [InlineData(true, false, true)]
+        [InlineData(false, true, true)]
+        [InlineData(true, true, true)]
+        public async Task CompositeObo_DoesNotShareOrdinaryOboCacheEntries(bool compositeFirst, bool longRunning, bool overridePartitionKeys)
         {
             // Arrange
             var test = CreateCompositeOboTest();
@@ -675,6 +748,15 @@ namespace Microsoft.Identity.Web.Test
             string subject = (string)((ClaimsIdentity)test.User.Identity!).BootstrapContext!;
             var composite = CreateCompositeOboOptions(subject, "actor");
             var ordinary = new TokenAcquisitionOptions();
+            if (overridePartitionKeys)
+            {
+                using var sha256 = System.Security.Cryptography.SHA256.Create();
+                ordinary.ExtraQueryParameters = new Dictionary<string, string>
+                {
+                    ["idweb_obo_assertion"] = Convert.ToBase64String(sha256.ComputeHash(System.Text.Encoding.UTF8.GetBytes(subject))),
+                    ["idweb_obo_sub_assertion"] = Convert.ToBase64String(sha256.ComputeHash(System.Text.Encoding.UTF8.GetBytes("actor"))),
+                };
+            }
             if (longRunning)
             {
                 string sessionKey = Guid.NewGuid().ToString();

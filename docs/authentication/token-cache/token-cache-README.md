@@ -368,7 +368,7 @@ For long-running OBO sessions:
 - For composite OBO sessions, also provide the same `assertion` and `sub_assertion` values in `ExtraQueryParameters` on subsequent calls, including calls that resume without an incoming user token.
 - If a session has no matching cached state, token acquisition throws `MsalClientException` with error code `obo_cache_key_not_in_cache_error`. Reinitialize using a validated incoming user token and the original request parameters.
 
-Ordinary OBO requests that do not use long-running sessions retain their existing cache behavior.
+Ordinary OBO requests that do not use long-running sessions automatically repopulate their token cache on the first request after upgrading. Subsequent requests continue to use cached tokens.
 
 ### L1 Cache Control
 

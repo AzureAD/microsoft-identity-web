@@ -1936,6 +1936,8 @@ namespace Microsoft.Identity.Web
 
             if (builder != null)
             {
+                string assertionCachePartition = "none";
+                string subAssertionCachePartition = "none";
                 builder.WithSendX5C(mergedOptions.SendX5C);
 
                 ClaimsPrincipal? userForCcsRouting = _tokenAcquisitionHost.GetUserFromRequest();
@@ -1986,15 +1988,10 @@ namespace Microsoft.Identity.Web
                             // Check assertion and sub_assertion passed from merging extra query parameters to ensure they do not contain unsupported character(s).
                             CheckAssertionsForInjectionAttempt(assertion, subAssertion);
 
-                            // Cache hits bypass the request callback, so bind both token caches to the effective assertions.
                             using (var sha256 = SHA256.Create())
                             {
-                                builder.WithCachePartitionKey("idweb_obo_assertion",
-                                    Convert.ToBase64String(sha256.ComputeHash(Encoding.UTF8.GetBytes(assertion))),
-                                    partitionRefreshToken: true);
-                                builder.WithCachePartitionKey("idweb_obo_sub_assertion",
-                                    Convert.ToBase64String(sha256.ComputeHash(Encoding.UTF8.GetBytes(subAssertion))),
-                                    partitionRefreshToken: true);
+                                assertionCachePartition = Convert.ToBase64String(sha256.ComputeHash(Encoding.UTF8.GetBytes(assertion)));
+                                subAssertionCachePartition = Convert.ToBase64String(sha256.ComputeHash(Encoding.UTF8.GetBytes(subAssertion)));
                             }
 
                             builder.OnBeforeTokenRequest((data) =>
@@ -2034,11 +2031,9 @@ namespace Microsoft.Identity.Web
                     }
                 }
 
-                // Require refresh-token partition matching even when a session resumes without composite assertions.
-                if (!string.IsNullOrEmpty(tokenAcquisitionOptions?.LongRunningWebApiSessionKey))
-                {
-                    builder.WithCachePartitionKey("idweb_obo_session", "v1", partitionRefreshToken: true);
-                }
+                // Apply reserved components last, including for ordinary requests, to exclude legacy entries and caller overrides.
+                builder.WithCachePartitionKey("idweb_obo_assertion", assertionCachePartition, partitionRefreshToken: true);
+                builder.WithCachePartitionKey("idweb_obo_sub_assertion", subAssertionCachePartition, partitionRefreshToken: true);
 
                 if (mergedOptions.AgentContext is { } agentContext)
                 {
