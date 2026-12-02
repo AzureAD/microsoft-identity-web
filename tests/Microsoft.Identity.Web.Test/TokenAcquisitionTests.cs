@@ -636,7 +636,7 @@ namespace Microsoft.Identity.Web.Test
             var optionsB = CreateCompositeOboOptions(
                 changePrimaryAssertion ? "subject-b" : "subject-a",
                 changePrimaryAssertion ? "actor-a" : "actor-b");
-            string component = changePrimaryAssertion ? "idweb_obo_assertion" : "idweb_obo_sub_assertion";
+            string component = changePrimaryAssertion ? "idweb_obo_assertion_v2" : "idweb_obo_sub_assertion_v2";
             if (overridePartitionKey)
             {
                 optionsA.ExtraQueryParameters![component] = "fixed-partition";
