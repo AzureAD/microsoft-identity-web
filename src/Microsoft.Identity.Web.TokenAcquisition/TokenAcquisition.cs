@@ -2007,6 +2007,19 @@ namespace Microsoft.Identity.Web
                             dict.Remove(assertionConstant);
                             dict.Remove(subAssertionConstant);
                         }
+                        else if (!string.IsNullOrEmpty(tokenAcquisitionOptions.LongRunningWebApiSessionKey)
+                            && mergedOptions.AgentContext == null)
+                        {
+                            // MSAL also partitions refresh tokens by cache-key query parameters.
+                            // Routing hints are per request and need not be replayed to resume a session.
+                            foreach (string routingKey in new[] { "slice", Constants.TestSlice })
+                            {
+                                if (dict.TryGetValue(routingKey, out var routingParameter))
+                                {
+                                    dict[routingKey] = (routingParameter.value, false);
+                                }
+                            }
+                        }
 
                         builder.WithExtraQueryParameters(dict);
                     }

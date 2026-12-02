@@ -883,6 +883,52 @@ namespace Microsoft.Identity.Web.Test
         }
 
         [Theory]
+        [InlineData("slice", null)]
+        [InlineData("dc", "different-stamp")]
+        public async Task LongRunningObo_OrdinarySessionResumesWithoutOriginalRoutingHint(string routingKey, string? resumedValue)
+        {
+            var test = CreateCompositeOboTest(options => options.ExtraQueryParameters = null);
+            using var http = test.Http;
+            const string scope = "https://graph.microsoft.com/.default";
+            const string otherScope = "https://other-resource.example/.default";
+            var initialOptions = new TokenAcquisitionOptions
+            {
+                LongRunningWebApiSessionKey = Guid.NewGuid().ToString(),
+                ExtraQueryParameters = new Dictionary<string, string> { [routingKey] = "initial-stamp" },
+            };
+            var initialRequest = MockHttpCreator.CreateLrOboTokenHandler(scope, "initial-token", "session-refresh-token");
+            http.AddMockHandler(initialRequest);
+            await test.Acquisition.GetAuthenticationResultForUserAsync(
+                new[] { scope }, user: test.User, tokenAcquisitionOptions: initialOptions);
+
+            var resumeOptions = new TokenAcquisitionOptions
+            {
+                LongRunningWebApiSessionKey = initialOptions.LongRunningWebApiSessionKey,
+                ExtraQueryParameters = resumedValue == null ? null : new Dictionary<string, string> { [routingKey] = resumedValue },
+            };
+            var refreshRequest = MockHttpCreator.CreateLrOboTokenHandler(otherScope, "refreshed-token");
+            refreshRequest.ExpectedPostData = new Dictionary<string, string>
+            {
+                ["grant_type"] = "refresh_token",
+                ["refresh_token"] = "session-refresh-token",
+            };
+            http.AddMockHandler(refreshRequest);
+            var refreshed = await test.Acquisition.GetAuthenticationResultForUserAsync(
+                new[] { otherScope }, tokenAcquisitionOptions: resumeOptions);
+
+            Assert.Equal("refreshed-token", refreshed.AccessToken);
+            Assert.Contains($"{routingKey}=initial-stamp", initialRequest.ActualRequestMessage.RequestUri!.Query, StringComparison.Ordinal);
+            if (resumedValue == null)
+            {
+                Assert.DoesNotContain($"{routingKey}=", refreshRequest.ActualRequestMessage.RequestUri!.Query, StringComparison.Ordinal);
+            }
+            else
+            {
+                Assert.Contains($"{routingKey}={resumedValue}", refreshRequest.ActualRequestMessage.RequestUri!.Query, StringComparison.Ordinal);
+            }
+        }
+
+        [Theory]
         [InlineData(false)]
         [InlineData(true)]
         public async Task LongRunningObo_LegacyUnpartitionedSessionsRequireReinitialization(bool requestOtherScope)
