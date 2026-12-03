@@ -1,3 +1,19 @@
+## 4.19.0
+
+### Bug fixes
+- Honor `TokenAcquisitionOptions.ForceRefresh` when acquiring managed-identity tokens, so callers requesting a refresh do not reuse a cached token. See [#4146](https://github.com/AzureAD/microsoft-identity-web/pull/4146).
+- Align OWIN home-account identifier handling with code-only and hybrid sign-in event ordering, applying redeemed identifiers to the current ticket or handing them off through request-local state. See [#4136](https://github.com/AzureAD/microsoft-identity-web/pull/4136).
+
+### Dependency updates
+- Update `Microsoft.Identity.Client` and `Microsoft.Identity.Client.KeyAttestation` from 4.90.1 to 4.93.0. Applications with direct references must use compatible versions at least as high as these minimums. See [#4163](https://github.com/AzureAD/microsoft-identity-web/pull/4163).
+- Remove unused SAML and WS-Federation dependencies from the OWIN package. Applications that directly use those libraries must reference them explicitly rather than relying on IdWeb to bring them in transitively. See [#4151](https://github.com/AzureAD/microsoft-identity-web/pull/4151).
+
+### Documentation and samples
+- Block HTTP access to `appsettings.json` in the OWIN samples and document the corresponding IIS configuration and deployment migration steps. Updating the NuGet package does not apply the IIS rule to existing deployments; follow the [OWIN configuration guidance](https://github.com/AzureAD/microsoft-identity-web/blob/master/docs/frameworks/owin.md#appsettingsjson-alternative). See [#4155](https://github.com/AzureAD/microsoft-identity-web/pull/4155).
+
+### Source-only additions
+- Add the initial Native AOT project and API layer. The project is not packable and does not add a Native AOT NuGet package to this release. See [#4150](https://github.com/AzureAD/microsoft-identity-web/pull/4150).
+
 ## 4.18.0
 
 ### New features
