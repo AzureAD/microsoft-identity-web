@@ -66,7 +66,7 @@ typedef struct IdWebControlResult
 /** Owned log message transferred to a callback; free with IdWebFreeLogMessageCallbackContext. */
 typedef struct IdWebLogMessageCallbackContext
 {
-    const char* message; /**< Owned zero-terminated UTF-8 text containing only redacted facade diagnostics. */
+    const char* message; /**< Owned zero-terminated UTF-8 text; classified values are redacted, but unclassified text may contain sensitive data. */
     IdWebLogLevel level; /**< Diagnostic severity; IdWebLogLevelNone is never emitted. */
 } IdWebLogMessageCallbackContext;
 
@@ -231,8 +231,9 @@ typedef void (*IdWebDownstreamApiCompletionCallbackFunc)(
     IdWebDownstreamApiResult* idWebDownstreamApiResult, void* callerContext);
 
 /**
- * Receives an owned, redacted log message without facade locks; delivery may be concurrent.
- * Must not throw or block indefinitely; same-thread recursive delivery is suppressed.
+ * Receives an owned log message without facade locks; delivery may be concurrent. Protect managed SDK diagnostic text.
+ * Must not throw or block indefinitely. Logging from the callback can invoke it recursively;
+ * the host must prevent unbounded recursion.
  * Keep callback code/context alive until successful logging unassignment drains delivery.
  * @param managedContext Ownership transfers to the host; free with IdWebFreeLogMessageCallbackContext.
  * @param nativeContext Unmodified registration pointer; never freed by the facade.
@@ -247,8 +248,8 @@ typedef void (*IdWebLogMessageCallbackFunc)(
  * The configured facade lives for the process lifetime; there is no global shutdown/reset.
  * Hosts coordinate outstanding callbacks before retiring their contexts and unregister logging separately.
  * Never FreeLibrary/dlclose an initialized Native AOT library.
- * @param configurationJson Required borrowed zero-terminated UTF-8 JSON, at most 1 MiB; valid until return.
- * @param configurationSection Optional borrowed UTF-8 application-section name; NULL selects AzureAd.
+ * @param configurationJson Required borrowed zero-terminated UTF-8 JSON; valid until return.
+ * @param configurationSection Optional borrowed zero-terminated UTF-8 application-section name; NULL selects AzureAd.
  * @return Owned outcome; free with IdWebFreeControlResult.
  */
 IDWEB_API const IdWebControlResult* IDWEB_CALLTYPE IdWebConfigure(const char* configurationJson, const char* configurationSection);
@@ -384,9 +385,10 @@ IDWEB_API void IDWEB_CALLTYPE IdWebFreeDownstreamApiResult(const IdWebDownstream
 /**
  * Registers one process-wide logging callback for facade outcomes and managed SDK diagnostics.
  * NULL or duplicate registrations and calls from a logging callback fail without replacing the registration.
- * SDK messages follow standard Logging:LogLevel category filters (default: Information), preserving managed
- * text/redaction and PII settings. They include category/event IDs and may contain sensitive identifiers,
- * URLs and provider text. Protect diagnostic output accordingly.
+ * SDK messages follow standard Logging:LogLevel category filters (default: Information) and include category/event IDs.
+ * Classified values pass through .NET redaction before delivery and are replaced with [Redacted].
+ * SDK PII settings still apply. Unclassified or preformatted text may contain sensitive identifiers,
+ * URLs and provider diagnostics; protect diagnostic output accordingly.
  * @param callback Required callback receiving owned messages; delivery may be concurrent.
  * @param nativeContext Host pointer kept unchanged; retain it/code until successful unassignment drains delivery.
  * @return Owned control result; free with IdWebFreeControlResult.
@@ -396,6 +398,7 @@ IDWEB_API const IdWebControlResult* IDWEB_CALLTYPE IdWebAssignLogMessageCallback
 /**
  * Closes log delivery and synchronously drains active logging callbacks before unregistering.
  * Idempotent when unassigned; calls from a logging callback fail.
+ * If a drain is interrupted, delivery stays closed; reassignment is allowed once active callbacks finish.
  * Only successful drain permits retiring callback code/context. Owned messages may outlive unassignment.
  * @return Owned control result; free with IdWebFreeControlResult.
  */
