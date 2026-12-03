@@ -31,7 +31,7 @@ internal sealed class NativeEnvironment : IDisposable
                 throw new ArgumentException("The selected application configuration section is missing.");
             }
 
-            var applications = new Dictionary<string, IConfigurationSection>(StringComparer.OrdinalIgnoreCase);
+            var applications = new Dictionary<string, IConfigurationSection>(StringComparer.Ordinal);
             foreach (IConfigurationSection section in Configuration.GetChildren()
                 .Where(section => section.Path.Equals(sectionName, StringComparison.OrdinalIgnoreCase)
                     || section.Key.Equals("AzureAd", StringComparison.OrdinalIgnoreCase)

@@ -138,8 +138,13 @@ Configure additional applications as root sections with credentials and
 `Instance` or `Authority`, or under `Applications`. A nonempty `Name` on a root
 application is its selector; otherwise `AzureAd` uses `S2SAuthentication` and
 other root applications use the section key. Set the named service's
-`AcquireTokenOptions.AuthenticationOptionsName` to select it. Names are
-case-insensitive and must be unique; unknown names fail.
+`AcquireTokenOptions.AuthenticationOptionsName` to select it. Application names
+are case-sensitive, matching managed IdWeb named options, and must be unique;
+unknown names fail. For example, `Other`, `other` and `OTHER` are distinct
+selectors. Configuration keys and section lookup remain case-insensitive.
+To configure applications whose selectors differ only by case, use distinct
+root sections with explicit `Name` values; configuration keys themselves cannot
+distinguish casing.
 Application options default `SendX5C` to `true`; set `SendX5C` to `false`
 explicitly to disable sending the certificate chain.
 
