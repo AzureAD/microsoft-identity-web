@@ -1,0 +1,7 @@
+steps:
+- powershell: |
+    dotnet nuget update source NuGet `
+      --source 'https://identitydivision.pkgs.visualstudio.com/_packaging/IDDP/nuget/v3/index.json' `
+      --configfile "$(Build.SourcesDirectory)/NuGet.Config"
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  displayName: 'Use internal IDDP NuGet feed only'
