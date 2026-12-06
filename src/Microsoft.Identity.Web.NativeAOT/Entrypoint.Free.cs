@@ -50,9 +50,13 @@ public static unsafe partial class Entrypoint
 
     private static void FreeResult<T>(T* result) where T : unmanaged
     {
-        if (result is not null)
+        try
         {
-            Marshal.FreeCoTaskMem((IntPtr)result);
+            NativeMarshalling.FreeResult(result);
+        }
+        catch (Exception)
+        {
+            s_logging.BoundaryFailure("Native result release failed.");
         }
     }
 }

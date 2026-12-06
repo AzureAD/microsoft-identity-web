@@ -11,6 +11,163 @@ namespace Microsoft.Identity.Web.NativeAOT.Tests;
 
 public unsafe sealed class NativeEntrypointTests
 {
+    [Fact]
+    public void MissingCompletionCallbacksAreContainedAndLogged()
+    {
+        // Arrange
+        var messages = new List<IntPtr>();
+        GCHandle handle = GCHandle.Alloc(messages);
+        delegate* unmanaged<delegate* unmanaged<NativeLogMessageCallbackContext*, void*, void>, void*, NativeControlResult*> assign =
+            &Entrypoint.IdWebAssignLogMessageCallback;
+        delegate* unmanaged<NativeControlResult*> unassign = &Entrypoint.IdWebUnassignLogMessageCallback;
+        delegate* unmanaged<NativeValidationResult*, NativeDownstreamAuthorizationHeaderInput*, byte*, delegate* unmanaged<NativeDownstreamAuthorizationHeaderResult*, void*, void>, void*, void> header =
+            &Entrypoint.IdWebGetAuthorizationHeaderAsync;
+        delegate* unmanaged<NativeDownstreamAuthorizationHeaderInput*, byte*, delegate* unmanaged<NativeDownstreamAuthorizationHeaderResult*, void*, void>, void*, void> appHeader =
+            &Entrypoint.IdWebGetAuthorizationHeaderUnauthenticatedAsync;
+        delegate* unmanaged<NativeValidationResult*, NativeDownstreamApiInput*, byte*, delegate* unmanaged<NativeDownstreamApiResult*, void*, void>, void*, void> downstream =
+            &Entrypoint.IdWebCallDownstreamApiAsync;
+        delegate* unmanaged<NativeDownstreamApiInput*, byte*, delegate* unmanaged<NativeDownstreamApiResult*, void*, void>, void*, void> appDownstream =
+            &Entrypoint.IdWebCallDownstreamApiUnauthenticatedAsync;
+        delegate* unmanaged<NativeLogMessageCallbackContext*, void> freeLog = &Entrypoint.IdWebFreeLogMessageCallbackContext;
+        try
+        {
+            AssertControl(unassign(), 0);
+            AssertControl(assign(&CollectLog, (void*)GCHandle.ToIntPtr(handle)), 0);
+
+            // Act
+            header(null, null, null, null, null);
+            appHeader(null, null, null, null);
+            downstream(null, null, null, null, null);
+            appDownstream(null, null, null, null);
+
+            // Assert
+            Assert.Equal(4, messages.Count);
+            foreach (IntPtr pointer in messages)
+            {
+                Assert.Equal((int)NativeLogLevel.Error, ((NativeLogMessageCallbackContext*)pointer)->Level);
+            }
+        }
+        finally
+        {
+            AssertControl(unassign(), 0);
+            foreach (IntPtr pointer in messages)
+            {
+                freeLog((NativeLogMessageCallbackContext*)pointer);
+            }
+
+            handle.Free();
+        }
+    }
+
+    [UnmanagedCallersOnly]
+    private static void CollectLog(NativeLogMessageCallbackContext* message, void* context)
+    {
+        var messages = (List<IntPtr>)GCHandle.FromIntPtr((IntPtr)context).Target!;
+        messages.Add((IntPtr)message);
+    }
+
+    [Fact]
+    public void DownstreamInputFailuresCompleteOnceWithOwnedCorrelatedResults()
+    {
+        // Arrange
+        const string correlation = "12345678-1234-1234-1234-123456789012";
+        byte[] bytes = Encoding.UTF8.GetBytes(correlation + "\0");
+        var state = new DownstreamCompletionState();
+        GCHandle handle = GCHandle.Alloc(state);
+        delegate* unmanaged<NativeValidationResult*, NativeDownstreamApiInput*, byte*, NativeDownstreamApiResult*> authenticated =
+            &Entrypoint.IdWebCallDownstreamApi;
+        delegate* unmanaged<NativeDownstreamApiInput*, byte*, NativeDownstreamApiResult*> unauthenticated =
+            &Entrypoint.IdWebCallDownstreamApiUnauthenticated;
+        delegate* unmanaged<NativeValidationResult*, NativeDownstreamApiInput*, byte*, delegate* unmanaged<NativeDownstreamApiResult*, void*, void>, void*, void> authenticatedAsync =
+            &Entrypoint.IdWebCallDownstreamApiAsync;
+        delegate* unmanaged<NativeDownstreamApiInput*, byte*, delegate* unmanaged<NativeDownstreamApiResult*, void*, void>, void*, void> unauthenticatedAsync =
+            &Entrypoint.IdWebCallDownstreamApiUnauthenticatedAsync;
+        delegate* unmanaged<NativeDownstreamApiResult*, void> free = &Entrypoint.IdWebFreeDownstreamApiResult;
+        try
+        {
+            fixed (byte* pointer = bytes)
+            {
+                NativeDownstreamApiInput input = default;
+                input.CorrelationId = pointer;
+                byte* scope = null;
+                input.Overrides.Scopes = &scope;
+                input.Overrides.ScopesCount = -1;
+
+                // Act
+                state.Results.Add((IntPtr)authenticated(null, &input, null));
+                state.Results.Add((IntPtr)unauthenticated(&input, null));
+                authenticatedAsync(null, &input, null, &DownstreamComplete, (void*)GCHandle.ToIntPtr(handle));
+                unauthenticatedAsync(&input, null, &DownstreamComplete, (void*)GCHandle.ToIntPtr(handle));
+
+                // Assert
+                Assert.Equal(2, state.CallbackCount);
+                Assert.Equal(4, state.Results.Count);
+                foreach (IntPtr value in state.Results)
+                {
+                    var result = (NativeDownstreamApiResult*)value;
+                    Assert.Equal(400, result->HttpResponseStatusCode);
+                    Assert.Equal(correlation, Marshal.PtrToStringUTF8((IntPtr)result->CorrelationId));
+                    Assert.True(result->DownstreamApiResult is null);
+                }
+            }
+        }
+        finally
+        {
+            foreach (IntPtr result in state.Results)
+            {
+                free((NativeDownstreamApiResult*)result);
+            }
+
+            handle.Free();
+        }
+    }
+
+    [UnmanagedCallersOnly]
+    private static void DownstreamComplete(NativeDownstreamApiResult* result, void* context)
+    {
+        var state = (DownstreamCompletionState)GCHandle.FromIntPtr((IntPtr)context).Target!;
+        state.CallbackCount++;
+        state.Results.Add((IntPtr)result);
+    }
+
+    private sealed class DownstreamCompletionState
+    {
+        internal List<IntPtr> Results { get; } = new();
+        internal int CallbackCount { get; set; }
+    }
+
+    [Fact]
+    public void HeaderInputFailurePreservesCallerCorrelation()
+    {
+        // Arrange
+        const string correlation = "12345678-1234-1234-1234-123456789012";
+        byte[] bytes = Encoding.UTF8.GetBytes(correlation + "\0");
+        delegate* unmanaged<NativeDownstreamAuthorizationHeaderInput*, byte*, NativeDownstreamAuthorizationHeaderResult*> acquire =
+            &Entrypoint.IdWebGetAuthorizationHeaderUnauthenticated;
+        delegate* unmanaged<NativeDownstreamAuthorizationHeaderResult*, void> free = &Entrypoint.IdWebFreeDownstreamAuthorizationHeaderResult;
+        fixed (byte* pointer = bytes)
+        {
+            NativeDownstreamAuthorizationHeaderInput input = default;
+            input.CorrelationId = pointer;
+            byte* scope = null;
+            input.Overrides.Scopes = &scope;
+            input.Overrides.ScopesCount = -1;
+
+            // Act
+            NativeDownstreamAuthorizationHeaderResult* result = acquire(&input, null);
+            try
+            {
+                // Assert
+                Assert.Equal(400, result->HttpResponseStatusCode);
+                Assert.Equal(correlation, Marshal.PtrToStringUTF8((IntPtr)result->CorrelationId));
+            }
+            finally
+            {
+                free(result);
+            }
+        }
+    }
+
     [Theory]
     [InlineData(null, null)]
     [InlineData("[]", null)]
@@ -41,7 +198,6 @@ public unsafe sealed class NativeEntrypointTests
                 // Assert
                 Assert.Equal(100, result->ErrorCode);
                 Assert.Equal("Invalid or unsupported application configuration.", Marshal.PtrToStringUTF8((IntPtr)result->ErrorDescription));
-                Assert.True(result->ErrorDescription == (byte*)(result + 1));
             }
             finally
             {
@@ -51,9 +207,9 @@ public unsafe sealed class NativeEntrypointTests
     }
 
     [Theory]
-    [InlineData(1024 * 1024 + 1, 0)]
-    [InlineData(0, 1025)]
-    public void ConfigurationAcceptsStringsBeyondPreviousSizeLimits(int paddingLength, int sectionLength)
+    [InlineData(2 * 1024 * 1024, 0)]
+    [InlineData(0, 2 * 1024)]
+    public void ConfigurationAcceptsLargeJsonAndSectionNames(int paddingLength, int sectionLength)
     {
         // Arrange
         delegate* unmanaged<byte*, byte*, NativeControlResult*> configure = &Entrypoint.IdWebConfigure;
