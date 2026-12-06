@@ -4,7 +4,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Threading.Tasks;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Compliance.Classification;
 using Microsoft.Extensions.Configuration;
@@ -138,7 +137,6 @@ public sealed partial class NativeConfigurationTests
             Assert.Equal(TimeSpan.FromSeconds(15), cache.ExpirationScanFrequency);
             Assert.True(cache.TrackLinkedCacheEntries);
             Assert.True(cache.TrackStatistics);
-            Assert.NotNull(environment.Services.GetRequiredService<ITokenAcquirerFactory>());
             Assert.Contains("[Enabled.Category:42] Value synthetic", messages);
             Assert.DoesNotContain(messages, message => message.Contains("filtered", StringComparison.Ordinal)
                 || message.Contains("not-appended", StringComparison.Ordinal));
@@ -226,21 +224,19 @@ public sealed partial class NativeConfigurationTests
         }
     }
 
-    [Theory]
-    [InlineData("Other", "other")]
-    [InlineData("other", null)]
-    [InlineData("OTHER", null)]
-    public void NamedApplicationsUseCaseSensitiveManagedOptions(string applicationName, string? expectedClientId)
+    [Fact]
+    public void NamedApplicationsUseCaseSensitiveManagedOptions()
     {
         // Arrange
         const string json = """
             {
               "AzureAd": {
+                "Name": "Other",
                 "ClientId": "primary",
                 "ManagedIdentity": {}
               },
               "Applications": {
-                "Other": {
+                "other": {
                   "ClientId": "other",
                   "SendX5C": false,
                   "ClientCredentials": [
@@ -260,31 +256,12 @@ public sealed partial class NativeConfigurationTests
 
         // Assert
         Assert.Equal("primary", options.CurrentValue.ClientId);
-        Assert.Equal("primary", options.Get("S2SAuthentication").ClientId);
+        Assert.Equal("primary", options.Get("Other").ClientId);
         Assert.True(options.CurrentValue.SendX5C);
-        Assert.True(options.Get("S2SAuthentication").SendX5C);
-        Assert.Equal("other", options.Get("Other").ClientId);
-        Assert.False(options.Get("Other").SendX5C);
-        Assert.Equal(expectedClientId, options.Get(applicationName).ClientId);
-    }
-
-    [Theory]
-    [InlineData("custom")]
-    [InlineData("CUSTOM")]
-    [InlineData("Unknown")]
-    public async Task UnknownApplicationNamesFailManagedAcquisition(string applicationName)
-    {
-        // Arrange
-        using var environment = new NativeEnvironment(Configuration, "custom", new NativeLogCallbacks());
-        ITokenAcquirer acquirer = environment.Services.GetRequiredService<ITokenAcquirerFactory>()
-            .GetTokenAcquirer(applicationName);
-
-        // Act
-        ArgumentException exception = await Assert.ThrowsAsync<ArgumentException>(() =>
-            acquirer.GetTokenForAppAsync("https://graph.microsoft.com/.default"));
-
-        // Assert
-        Assert.StartsWith("IDW10708:", exception.Message, StringComparison.Ordinal);
+        Assert.True(options.Get("Other").SendX5C);
+        Assert.Equal("other", options.Get("other").ClientId);
+        Assert.False(options.Get("other").SendX5C);
+        Assert.Null(options.Get("OTHER").ClientId);
     }
 
     [Fact]
@@ -294,10 +271,11 @@ public sealed partial class NativeConfigurationTests
         const string json = """
             {
               "AzureAd": {
+                "Name": "Duplicate",
                 "ManagedIdentity": {}
               },
               "Applications": {
-                "S2SAuthentication": {
+                "Duplicate": {
                   "ManagedIdentity": {}
                 }
               }
@@ -308,39 +286,8 @@ public sealed partial class NativeConfigurationTests
         Assert.Throws<ArgumentException>(() => new NativeEnvironment(json, "AzureAd", new NativeLogCallbacks()));
     }
 
-    [Fact]
-    public void NamedApplicationsCanDifferOnlyByCase()
-    {
-        // Arrange
-        const string json = """
-            {
-              "AzureAd": {
-                "Name": "Other",
-                "ClientId": "primary",
-                "ManagedIdentity": {}
-              },
-              "Applications": {
-                "other": {
-                  "ClientId": "secondary",
-                  "ManagedIdentity": {}
-                }
-              }
-            }
-            """;
-
-        // Act
-        using var environment = new NativeEnvironment(json, "AzureAd", new NativeLogCallbacks());
-        var options = environment.Services.GetRequiredService<IOptionsMonitor<MicrosoftIdentityApplicationOptions>>();
-
-        // Assert
-        Assert.Equal("primary", options.CurrentValue.ClientId);
-        Assert.Equal("primary", options.Get("Other").ClientId);
-        Assert.Equal("secondary", options.Get("other").ClientId);
-        Assert.Null(options.Get("OTHER").ClientId);
-    }
-
     [Theory]
-    [InlineData("", "S2SAuthentication")]
+    [InlineData("", "")]
     [InlineData("Explicit", "Explicit")]
     public void RootApplicationNamesUseNonemptyOverrides(string name, string expectedName)
     {

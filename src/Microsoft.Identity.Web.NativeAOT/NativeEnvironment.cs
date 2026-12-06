@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -17,10 +18,14 @@ namespace Microsoft.Identity.Web.NativeAOT;
 
 internal sealed class NativeEnvironment : IDisposable
 {
+    // Publication owns one reference. Zero is terminal, so a stale reader cannot revive a retired environment.
+    private int _references = 1;
     private int _disposed;
+    private readonly NativeLogCallbacks _logging;
 
     internal NativeEnvironment(string json, string sectionName, NativeLogCallbacks logging)
     {
+        _logging = logging;
         Configuration = NativeConfigurationProvider.Parse(json);
         ServiceProvider? provider = null;
         try
@@ -41,8 +46,8 @@ internal sealed class NativeEnvironment : IDisposable
                 string? name = section["Name"];
                 if (string.IsNullOrEmpty(name))
                 {
-                    name = section.Key.Equals("AzureAd", StringComparison.OrdinalIgnoreCase)
-                        ? "S2SAuthentication"
+                    name = section.Path.Equals(sectionName, StringComparison.OrdinalIgnoreCase)
+                        ? Options.DefaultName
                         : section.Key;
                 }
 
@@ -54,20 +59,28 @@ internal sealed class NativeEnvironment : IDisposable
                 AddApplication(applications, section.Key, section);
             }
 
+            ApplicationNames = new HashSet<string>(applications.Keys, StringComparer.Ordinal);
+            DownstreamApiNames = new HashSet<string>(Configuration.GetSection("DownstreamApis").GetChildren()
+                .Select(section => section.Key), StringComparer.Ordinal);
+
             var services = new ServiceCollection();
             services.AddSingleton<IConfiguration>(Configuration);
             services.ConfigureAll<MicrosoftIdentityApplicationOptions>(options => options.SendX5C = true);
             services.Configure<MicrosoftIdentityApplicationOptions>(selectedSection);
             foreach (var application in applications)
             {
-                services.Configure<MicrosoftIdentityApplicationOptions>(application.Key, application.Value);
+                if (application.Key != Options.DefaultName)
+                {
+                    services.Configure<MicrosoftIdentityApplicationOptions>(application.Key, application.Value);
+                }
             }
 
             services.AddRedaction(builder => builder.SetFallbackRedactor<NativeLogRedactor>());
             services.AddLogging(builder => builder.EnableRedaction()
                 .AddConfiguration(Configuration.GetSection("Logging"))
                 .AddProvider(new NativeSdkLoggerProvider(logging)));
-            services.AddTokenAcquisition(isTokenAcquisitionSingleton: true);
+            services.AddTokenAcquisition(isTokenAcquisitionSingleton: false);
+            services.AddSingleton<ICustomSignedAssertionProvider, NativeClientAssertionProvider>();
             services.AddHttpClient();
             services.AddInMemoryTokenCaches();
             IConfigurationSection memoryCache = Configuration.GetSection("TokenCache:Memory");
@@ -121,6 +134,45 @@ internal sealed class NativeEnvironment : IDisposable
 
     internal IConfigurationRoot Configuration { get; }
     internal ServiceProvider Services { get; }
+    internal HashSet<string> ApplicationNames { get; }
+    internal HashSet<string> DownstreamApiNames { get; }
+
+    internal bool TryRetain()
+    {
+        int references = Volatile.Read(ref _references);
+        while (references != 0)
+        {
+            int observed = Interlocked.CompareExchange(ref _references, checked(references + 1), references);
+            if (observed == references)
+            {
+                return true;
+            }
+
+            references = observed;
+        }
+
+        return false;
+    }
+
+    internal void Release()
+    {
+        if (Interlocked.Decrement(ref _references) != 0)
+        {
+            return;
+        }
+
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                Dispose();
+            }
+            catch (Exception)
+            {
+                _logging.EnvironmentDisposalFailed();
+            }
+        });
+    }
 
     public void Dispose()
     {
@@ -139,9 +191,9 @@ internal sealed class NativeEnvironment : IDisposable
 
     private static void AddApplication(Dictionary<string, IConfigurationSection> applications, string name, IConfigurationSection section)
     {
-        if (string.IsNullOrWhiteSpace(name) || !applications.TryAdd(name, section))
+        if ((name.Length != 0 && string.IsNullOrWhiteSpace(name)) || !applications.TryAdd(name, section))
         {
-            throw new ArgumentException("Application names must be nonempty and unique.");
+            throw new ArgumentException("Application names must be unique and cannot contain only whitespace.");
         }
     }
 

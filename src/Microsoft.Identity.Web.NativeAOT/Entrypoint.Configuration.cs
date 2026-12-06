@@ -29,12 +29,12 @@ public static unsafe partial class Entrypoint
             ReadOnlySpan<byte> description = default;
             try
             {
-                string json = Marshal.PtrToStringUTF8((IntPtr)configurationJson)
+                string json = NativeMarshalling.ReadText(configurationJson)
                     ?? throw new ArgumentException("Configuration JSON is required.");
-                string section = Marshal.PtrToStringUTF8((IntPtr)sectionName) ?? "AzureAd";
+                string section = NativeMarshalling.ReadText(sectionName) ?? "AzureAd";
                 s_runtime.Configure(json, section);
             }
-            catch (Exception exception) when (exception is not OutOfMemoryException)
+            catch (Exception)
             {
                 errorCode = NativeControlErrorCode.ConfigurationError;
                 description = "Invalid or unsupported application configuration."u8;
@@ -43,10 +43,10 @@ public static unsafe partial class Entrypoint
             s_logging.ConfigurationCompleted(errorCode == NativeControlErrorCode.Success);
             return AllocateControl(errorCode, description);
         }
-        catch (Exception exception)
+        catch (Exception)
         {
-            Environment.FailFast("Native AOT configuration failed.", exception);
-            return null;
+            s_logging.BoundaryFailure("Native configuration failed.");
+            return AllocateControl(NativeControlErrorCode.ConfigurationError, "Native configuration failed."u8);
         }
     }
 
@@ -93,17 +93,17 @@ public static unsafe partial class Entrypoint
                     s_logging.Unassign();
                 }
             }
-            catch (Exception exception) when (exception is not OutOfMemoryException)
+            catch (Exception)
             {
                 return AllocateControl(NativeControlErrorCode.CallbackError, "Invalid logging callback or registration state."u8);
             }
 
             return AllocateControl(NativeControlErrorCode.Success, errorDescription: default);
         }
-        catch (Exception exception)
+        catch (Exception)
         {
-            Environment.FailFast("Native AOT logging registration failed.", exception);
-            return null;
+            s_logging.BoundaryFailure("Native logging registration failed.");
+            return AllocateControl(NativeControlErrorCode.CallbackError, "Native logging registration failed."u8);
         }
     }
 
@@ -112,24 +112,29 @@ public static unsafe partial class Entrypoint
         try
         {
             NativeLogMessageCallbackContext* result = AllocateResult<NativeLogMessageCallbackContext>(s_utf8.GetBytes(message));
+            if (result is null)
+            {
+                return;
+            }
+
             result->Message = (byte*)(result + 1);
             result->Level = (int)level;
             var invoke = (delegate* unmanaged<NativeLogMessageCallbackContext*, void*, void>)callback;
             invoke(result, (void*)context);
         }
-        catch (Exception exception)
+        catch (Exception)
         {
-            Environment.FailFast("Native AOT logging callback failed.", exception);
+            s_logging.BoundaryFailure("Native logging callback failed.");
         }
     }
 
     private static NativeControlResult* AllocateControl(NativeControlErrorCode errorCode, ReadOnlySpan<byte> errorDescription)
     {
+        NativeControlResult* result = null;
         try
         {
-            int size = sizeof(NativeControlResult) + (errorDescription.IsEmpty ? 0 : errorDescription.Length + 1);
-            var result = (NativeControlResult*)Marshal.AllocCoTaskMem(size);
-            new Span<byte>(result, size).Clear();
+            int payloadLength = errorDescription.IsEmpty ? 0 : errorDescription.Length + 1;
+            result = NativeMarshalling.AllocateResult<NativeControlResult>(payloadLength);
             result->ErrorCode = (int)errorCode;
             if (!errorDescription.IsEmpty)
             {
@@ -139,9 +144,10 @@ public static unsafe partial class Entrypoint
 
             return result;
         }
-        catch (Exception exception)
+        catch (Exception)
         {
-            Environment.FailFast("Cannot allocate a Native AOT control result.", exception);
+            FreeResult(result);
+            s_logging.BoundaryFailure("Cannot allocate a native control result.");
             return null;
         }
     }
