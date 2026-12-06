@@ -10,14 +10,10 @@
 #include <mutex>
 #include <stdexcept>
 #include <string>
-
-static_assert(sizeof(IdWebDownstreamApiOptionsOverrides::forceRefresh) == 4);
-static_assert(sizeof(void*) != 8 || sizeof(IdWebDownstreamApiOptionsOverrides) == 168);
+#include <string_view>
 
 namespace
 {
-    using Header = IdWebDownstreamAuthorizationHeaderResult;
-    using Response = IdWebDownstreamApiResult;
 
     struct Inputs
     {
@@ -31,7 +27,7 @@ namespace
         std::string scope;
     };
 
-    std::string readFile(const std::string& path, bool trimNewline = false)
+    std::string readFile(const std::string& path)
     {
         std::ifstream file(path, std::ios::binary);
         if (!file)
@@ -40,14 +36,6 @@ namespace
         }
 
         std::string value(std::istreambuf_iterator<char>(file), {});
-        if (trimNewline)
-        {
-            while (!value.empty() && (value.back() == '\r' || value.back() == '\n'))
-            {
-                value.pop_back();
-            }
-        }
-
         return value;
     }
 
@@ -71,11 +59,11 @@ namespace
             }
 
             if (option == "--config") { configurationPath = argv[i]; }
-            else if (option == "--user-token-file") { inputs.userToken = readFile(argv[i], true); }
-            else if (option == "--certificate-file") { inputs.certificate = readFile(argv[i], true); }
+            else if (option == "--user-token") { inputs.userToken = argv[i]; }
+            else if (option == "--certificate") { inputs.certificate = argv[i]; }
             else if (option == "--client-id") { inputs.clientId = argv[i]; }
-            else if (option == "--assertion-file") { inputs.clientAssertion = readFile(argv[i], true); }
-            else if (option == "--client-claims-file") { inputs.clientClaims = readFile(argv[i]); }
+            else if (option == "--assertion") { inputs.clientAssertion = argv[i]; }
+            else if (option == "--client-claims") { inputs.clientClaims = argv[i]; }
             else if (option == "--tenant") { inputs.tenant = argv[i]; }
             else if (option == "--scope") { inputs.scope = argv[i]; }
             else { throw std::runtime_error("Unknown option."); }
@@ -83,7 +71,7 @@ namespace
 
         if (inputs.certificate.empty() != inputs.clientId.empty())
         {
-            throw std::runtime_error("Supply both --certificate-file and --client-id for the runtime certificate scenario.");
+            throw std::runtime_error("Supply both --client-id and --certificate for the runtime certificate scenario.");
         }
 
         inputs.configuration = readFile(configurationPath);
@@ -112,33 +100,40 @@ namespace
         state.ready.notify_one();
     }
 
-    bool showHeader(const Header* result)
+    bool printAuthorizationHeader(const IdWebDownstreamAuthorizationHeaderResult* result)
     {
         std::cout << "  Status: " << result->httpResponseStatusCode << "\n  Correlation: "
             << (result->correlationId ? result->correlationId : "(none)") << '\n';
         if (result->httpResponseStatusCode != 200)
         {
-            std::cout << "  Acquisition failed; provider diagnostics are not printed.\n";
+            std::cout << "  Acquisition failed";
+            std::cout << ", error description: " << (result->errorDescription ? result->errorDescription : "(none)");
+            std::cout << ", metadata: " << (result->metadata ? result->metadata : "(none)");
+            std::cout << '\n';
             return false;
         }
 
-        // Apply result->authorizationHeader to a host-owned HTTP request before its owner is destroyed.
-        std::cout << "  Authorization header acquired (not printed).\n";
+        const std::string_view header = result->authorizationHeader ? result->authorizationHeader : "";
+        std::cout << "  Authorization header: " << header.substr(0, 15) << "..\n";
         return true;
     }
 
-    bool showResponse(const Response* result)
+    bool printDownstreamApiResponse(const IdWebDownstreamApiResult* result)
     {
         std::cout << "  Status: " << result->httpResponseStatusCode << "\n  Correlation: "
             << (result->correlationId ? result->correlationId : "(none)") << '\n';
         // Response bodies, error details and WWW-Authenticate can contain sensitive data.
         if (result->httpResponseStatusCode < 200 || result->httpResponseStatusCode >= 300)
         {
-            std::cout << "  Downstream call failed; response and provider diagnostics are not printed.\n";
+            std::cout << "  Downstream call failed.\n";
+            std::cout << ", error description: " << (result->errorDescription ? result->errorDescription : "(none)");
+            std::cout << ", wwwAuthenticate: " << (result->wwwAuthenticate ? result->wwwAuthenticate : "(none)");
+            std::cout << '\n';
             return false;
         }
 
-        std::cout << "  Downstream response received (not printed).\n";
+        const std::string_view downstreamApiResponse = result->downstreamApiResult ? result->downstreamApiResult : "";
+        std::cout << "  Downstream response: " << downstreamApiResponse.substr(0, 50) << "..\n";
         return true;
     }
 
@@ -146,18 +141,18 @@ namespace
     {
         std::cout << "\nScenario 1: configured certificate, app-only header\n";
         IdWebDownstreamAuthorizationHeaderInput input{};
-        IdWeb::ResultPtr<Header> result(IdWebGetAuthorizationHeaderUnauthenticated(&input, "App"));
-        return showHeader(result.get());
+        IdWeb::ResultPtr<IdWebDownstreamAuthorizationHeaderResult> result(IdWebGetAuthorizationHeaderUnauthenticated(&input, "App"));
+        return printAuthorizationHeader(result.get());
     }
 
     bool scenario2()
     {
         std::cout << "\nScenario 2: asynchronous app-only header\n";
         IdWebDownstreamAuthorizationHeaderInput input{};
-        Completion<Header> completion;
-        IdWebGetAuthorizationHeaderUnauthenticatedAsync(&input, "App", complete<Header>, &completion);
-        IdWeb::ResultPtr<Header> result(completion.wait());
-        return showHeader(result.get());
+        Completion<IdWebDownstreamAuthorizationHeaderResult> completion;
+        IdWebGetAuthorizationHeaderUnauthenticatedAsync(&input, "App", complete<IdWebDownstreamAuthorizationHeaderResult>, &completion);
+        IdWeb::ResultPtr<IdWebDownstreamAuthorizationHeaderResult> result(completion.wait());
+        return printAuthorizationHeader(result.get());
     }
 
     bool scenario3(const Inputs& inputs, const IdWebValidationResult& user)
@@ -165,13 +160,13 @@ namespace
         std::cout << "\nScenario 3: user OBO header\n";
         if (inputs.userToken.empty())
         {
-            std::cout << "  Skipped: supply --user-token-file with a host-authenticated JWT.\n";
+            std::cout << "  Skipped: supply --user-token with a host-authenticated JWT.\n";
             return true;
         }
 
         IdWebDownstreamAuthorizationHeaderInput input{};
-        IdWeb::ResultPtr<Header> result(IdWebGetAuthorizationHeader(&user, &input, "Obo"));
-        return showHeader(result.get());
+        IdWeb::ResultPtr<IdWebDownstreamAuthorizationHeaderResult> result(IdWebGetAuthorizationHeader(&user, &input, "Obo"));
+        return printAuthorizationHeader(result.get());
     }
 
     bool scenario4(const Inputs& inputs)
@@ -179,15 +174,15 @@ namespace
         std::cout << "\nScenario 4: certificate-generated custom assertion claims\n";
         if (inputs.clientClaims.empty())
         {
-            std::cout << "  Skipped: supply --client-claims-file.\n";
+            std::cout << "  Skipped: supply --client-claims.\n";
             return true;
         }
 
         IdWebDownstreamAuthorizationHeaderInput input{};
         input.overrides.clientAssertionClaims = inputs.clientClaims.c_str();
         input.overrides.forceRefresh = 1;
-        IdWeb::ResultPtr<Header> result(IdWebGetAuthorizationHeaderUnauthenticated(&input, "App"));
-        return showHeader(result.get());
+        IdWeb::ResultPtr<IdWebDownstreamAuthorizationHeaderResult> result(IdWebGetAuthorizationHeaderUnauthenticated(&input, "App"));
+        return printAuthorizationHeader(result.get());
     }
 
     bool scenario5(const Inputs& inputs)
@@ -195,7 +190,7 @@ namespace
         std::cout << "\nScenario 5: request-local client certificate, tenant and resource\n";
         if (inputs.certificate.empty())
         {
-            std::cout << "  Skipped: supply --client-id and --certificate-file.\n";
+            std::cout << "  Skipped: supply --client-id and --certificate.\n";
             return true;
         }
 
@@ -210,8 +205,8 @@ namespace
             input.overrides.scopesCount = 1;
         }
         input.overrides.forceRefresh = 1;
-        IdWeb::ResultPtr<Header> result(IdWebGetAuthorizationHeaderUnauthenticated(&input, "App"));
-        return showHeader(result.get());
+        IdWeb::ResultPtr<IdWebDownstreamAuthorizationHeaderResult> result(IdWebGetAuthorizationHeaderUnauthenticated(&input, "App"));
+        return printAuthorizationHeader(result.get());
     }
 
     bool scenario6(const Inputs& inputs)
@@ -219,33 +214,33 @@ namespace
         std::cout << "\nScenario 6: host-signed application assertion\n";
         if (inputs.clientAssertion.empty())
         {
-            std::cout << "  Skipped: supply --assertion-file matching the configured client ID.\n";
+            std::cout << "  Skipped: supply --assertion matching the configured client ID.\n";
             return true;
         }
 
         IdWebDownstreamAuthorizationHeaderInput input{};
         input.overrides.signedClientAssertion = inputs.clientAssertion.c_str();
         input.overrides.forceRefresh = 1;
-        IdWeb::ResultPtr<Header> result(IdWebGetAuthorizationHeaderUnauthenticated(&input, "App"));
-        return showHeader(result.get());
+        IdWeb::ResultPtr<IdWebDownstreamAuthorizationHeaderResult> result(IdWebGetAuthorizationHeaderUnauthenticated(&input, "App"));
+        return printAuthorizationHeader(result.get());
     }
 
     bool scenario7()
     {
         std::cout << "\nScenario 7: app-only downstream API call\n";
         IdWebDownstreamApiInput input{};
-        IdWeb::ResultPtr<Response> result(IdWebCallDownstreamApiUnauthenticated(&input, "App"));
-        return showResponse(result.get());
+        IdWeb::ResultPtr<IdWebDownstreamApiResult> result(IdWebCallDownstreamApiUnauthenticated(&input, "App"));
+        return printDownstreamApiResponse(result.get());
     }
 
     bool scenario8()
     {
         std::cout << "\nScenario 8: asynchronous app-only downstream API call\n";
         IdWebDownstreamApiInput input{};
-        Completion<Response> completion;
-        IdWebCallDownstreamApiUnauthenticatedAsync(&input, "App", complete<Response>, &completion);
-        IdWeb::ResultPtr<Response> result(completion.wait());
-        return showResponse(result.get());
+        Completion<IdWebDownstreamApiResult> completion;
+        IdWebCallDownstreamApiUnauthenticatedAsync(&input, "App", complete<IdWebDownstreamApiResult>, &completion);
+        IdWeb::ResultPtr<IdWebDownstreamApiResult> result(completion.wait());
+        return printDownstreamApiResponse(result.get());
     }
 
     bool scenario9(const Inputs& inputs, const IdWebValidationResult& user)
@@ -253,13 +248,13 @@ namespace
         std::cout << "\nScenario 9: user OBO downstream API call\n";
         if (inputs.userToken.empty())
         {
-            std::cout << "  Skipped: supply --user-token-file with a host-authenticated JWT.\n";
+            std::cout << "  Skipped: supply --user-token with a host-authenticated JWT.\n";
             return true;
         }
 
         IdWebDownstreamApiInput input{};
-        IdWeb::ResultPtr<Response> result(IdWebCallDownstreamApi(&user, &input, "Obo"));
-        return showResponse(result.get());
+        IdWeb::ResultPtr<IdWebDownstreamApiResult> result(IdWebCallDownstreamApi(&user, &input, "Obo"));
+        return printDownstreamApiResponse(result.get());
     }
 
     bool scenario10(const Inputs& inputs, const IdWebValidationResult& user)
@@ -267,15 +262,15 @@ namespace
         std::cout << "\nScenario 10: asynchronous user OBO downstream API call\n";
         if (inputs.userToken.empty())
         {
-            std::cout << "  Skipped: supply --user-token-file with a host-authenticated JWT.\n";
+            std::cout << "  Skipped: supply --user-token with a host-authenticated JWT.\n";
             return true;
         }
 
         IdWebDownstreamApiInput input{};
-        Completion<Response> completion;
-        IdWebCallDownstreamApiAsync(&user, &input, "Obo", complete<Response>, &completion);
-        IdWeb::ResultPtr<Response> result(completion.wait());
-        return showResponse(result.get());
+        Completion<IdWebDownstreamApiResult> completion;
+        IdWebCallDownstreamApiAsync(&user, &input, "Obo", complete<IdWebDownstreamApiResult>, &completion);
+        IdWeb::ResultPtr<IdWebDownstreamApiResult> result(completion.wait());
+        return printDownstreamApiResponse(result.get());
     }
 }
 
