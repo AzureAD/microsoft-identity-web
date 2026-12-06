@@ -154,6 +154,20 @@ public sealed class NativeHeaderAcquisitionTests
     }
 
     [Fact]
+    public void EmptyManagedIdentityCannotFallBackToConfiguredCertificate()
+    {
+        // Arrange
+        using var server = new TokenServer();
+        using NativeEnvironment environment = CreateEnvironment(CreateCertificate(), server);
+        environment.Configuration["DownstreamApis:Exact:AcquireTokenOptions:ManagedIdentity"] = "{}";
+        NativeAuthorizationHeaderRequest request = CreateRequest(null, service: "Exact");
+
+        // Act and assert
+        Assert.Throws<NotSupportedException>(() => request.CreateAcquisitionContext(environment, allowAnonymous: false));
+        Assert.Empty(server.Bodies);
+    }
+
+    [Fact]
     public async Task SuccessfulOutcomeOwnsHeaderAndMetadataFromOneAcquisitionAsync()
     {
         // Arrange

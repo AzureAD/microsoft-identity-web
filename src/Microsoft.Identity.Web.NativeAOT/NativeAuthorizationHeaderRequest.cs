@@ -150,6 +150,14 @@ internal sealed class NativeAuthorizationHeaderRequest
         }
 
         AcquireTokenOptions configured = downstreamApiOptions.AcquireTokenOptions;
+        var managedIdentity = configured.ManagedIdentity;
+
+        // The binder does not instantiate the empty object selecting system-assigned identity.
+        if (managedIdentity is null && section?["AcquireTokenOptions:ManagedIdentity"] == "{}")
+        {
+            managedIdentity = new();
+        }
+
         var options = new TokenAcquisitionOptions
         {
             AuthenticationOptionsName = configured.AuthenticationOptionsName,
@@ -160,7 +168,7 @@ internal sealed class NativeAuthorizationHeaderRequest
             ForceRefresh = _refresh,
             LongRunningWebApiSessionKey = _session ?? configured.LongRunningWebApiSessionKey,
             FmiPath = _fmiPath ?? configured.FmiPath,
-            ManagedIdentity = configured.ManagedIdentity,
+            ManagedIdentity = managedIdentity,
             PopPublicKey = configured.PopPublicKey,
             PopClaim = configured.PopClaim,
             ExtraParameters = configured.ExtraParameters is null ? new() : new Dictionary<string, object>(configured.ExtraParameters),
