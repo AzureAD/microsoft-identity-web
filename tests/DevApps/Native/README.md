@@ -94,6 +94,33 @@ completion and release each owned result with `IdWeb::ResultPtr`.
 The example's downstream operations are GET requests; named service options
 select the HTTP method, scopes and destination.
 
+## mTLS PoP
+
+```powershell
+.\tests\DevApps\Native\build\Release\IdWebNativeConsole.exe --config <config.json> --mtls-pop
+```
+
+On Linux, pass the same flag to the Linux executable. Configure a Linux-accessible
+certificate source, such as `Path`, instead of the Windows certificate store.
+`ProtocolScheme: "MTLS_POP"` requests an application token bound to a certificate;
+it is not OBO or certificate-only mTLS. Ordinary scenarios still use Bearer tokens.
+
+On Windows, scenario 11 takes independent ownership of the returned
+`PCCERT_CONTEXT` and releases it with `CertFreeCertificateContext`, separately
+from `IdWeb::ResultPtr`. A host sending its own HTTP request must present this
+certificate during TLS and send the returned Authorization header. On Linux,
+the header result has no native certificate context; scenario 12 lets managed
+IdWeb present the binding certificate through its mTLS HTTP client.
+
+The service can alternatively configure `AcquireTokenOptions.ManagedIdentity`
+for an IMDS v2-capable Azure VM/VMSS, or use a
+`SignedAssertionFromManagedIdentity` application credential for federation.
+Those paths require the corresponding Azure identity configuration; the
+checked-in example uses the existing application certificate. For Azure Key
+Vault, configure `ExtraHeaderParameters: { "x-ms-tokenboundauth": "true" }` on
+the named service and use its vault URL and `https://vault.azure.net/.default`
+scope.
+
 ## Preparing inputs for every scenario
 
 ### Managed helper and runners

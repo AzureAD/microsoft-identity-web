@@ -8,6 +8,7 @@ Microsoft.Identity.Web.NativeAOT.NativeAcquisitionContext.NativeAcquisitionConte
 Microsoft.Identity.Web.NativeAOT.NativeAcquisitionContext.TokenOptions.get -> Microsoft.Identity.Web.TokenAcquisitionOptions!
 Microsoft.Identity.Web.NativeAOT.NativeAcquisitionContext.User.get -> System.Security.Claims.ClaimsPrincipal?
 Microsoft.Identity.Web.NativeAOT.NativeAuthorizationHeaderOperation
+Microsoft.Identity.Web.NativeAOT.NativeBindingCertificate
 Microsoft.Identity.Web.NativeAOT.NativeAuthorizationHeaderRequest
 Microsoft.Identity.Web.NativeAOT.NativeAuthorizationHeaderRequest.AcquireAsync(Microsoft.Identity.Web.NativeAOT.NativeEnvironment! environment) -> System.Threading.Tasks.Task<Microsoft.Identity.Abstractions.OperationResult<Microsoft.Identity.Abstractions.AuthorizationHeaderInformation!, Microsoft.Identity.Abstractions.AuthorizationHeaderError!>>!
 Microsoft.Identity.Web.NativeAOT.NativeAuthorizationHeaderRequest.CorrelationId.get -> System.Guid
@@ -80,6 +81,8 @@ static Microsoft.Identity.Web.NativeAOT.NativeAuthorizationHeaderOperation.RunAs
 static Microsoft.Identity.Web.NativeAOT.NativeAuthorizationHeaderOperation.Submit(Microsoft.Identity.Web.NativeAOT.NativeAuthorizationHeaderRequest! request, Microsoft.Identity.Web.NativeAOT.NativeEnvironment! environment, System.IDisposable! lease, Microsoft.Identity.Web.NativeAOT.NativeLogCallbacks! logging, nint callback, nint context) -> void
 static Microsoft.Identity.Web.NativeAOT.NativeAuthorizationHeaderRequest.Read(Microsoft.Identity.Web.NativeAOT.NativeValidationResult* context, Microsoft.Identity.Web.NativeAOT.NativeDownstreamAuthorizationHeaderInput* input, byte* downstreamApiName, out System.Guid correlationId) -> Microsoft.Identity.Web.NativeAOT.NativeAuthorizationHeaderRequest!
 static Microsoft.Identity.Web.NativeAOT.NativeAuthorizationHeaderRequest.ValidateAssertion(string! assertion, string? clientId) -> void
+static Microsoft.Identity.Web.NativeAOT.NativeBindingCertificate.Duplicate(System.Security.Cryptography.X509Certificates.X509Certificate2? certificate) -> nint
+static Microsoft.Identity.Web.NativeAOT.NativeBindingCertificate.Free(nint context) -> void
 static Microsoft.Identity.Web.NativeAOT.NativeConfigurationProvider.Parse(string! json) -> Microsoft.Extensions.Configuration.IConfigurationRoot!
 static Microsoft.Identity.Web.NativeAOT.NativeDownstreamApiOperation.Allocate(int status, System.Guid correlationId, string? error, string? challenge, string? body) -> nint
 static Microsoft.Identity.Web.NativeAOT.NativeDownstreamApiOperation.Deliver(nint callback, nint context, nint result) -> void

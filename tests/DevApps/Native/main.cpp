@@ -12,6 +12,12 @@
 #include <string>
 #include <string_view>
 
+#ifdef _WIN32
+#include <windows.h>
+#include <wincrypt.h>
+#include <memory>
+#endif
+
 namespace
 {
 
@@ -25,6 +31,7 @@ namespace
         std::string clientClaims;
         std::string tenant;
         std::string scope;
+        bool mtlsPop{};
     };
 
     std::string readFile(const std::string& path)
@@ -53,6 +60,12 @@ namespace
         for (int i = firstOption; i < argc; ++i)
         {
             std::string option = argv[i];
+            if (option == "--mtls-pop")
+            {
+                inputs.mtlsPop = true;
+                continue;
+            }
+
             if (++i == argc)
             {
                 throw std::runtime_error("Missing option value.");
@@ -272,6 +285,35 @@ namespace
         IdWeb::ResultPtr<IdWebDownstreamApiResult> result(completion.wait());
         return printDownstreamApiResponse(result.get());
     }
+
+    bool scenario11()
+    {
+        std::cout << "\nScenario 11: mTLS PoP application header and binding certificate\n";
+        IdWebDownstreamAuthorizationHeaderInput input{};
+        IdWeb::ResultPtr<IdWebDownstreamAuthorizationHeaderResult> result(IdWebGetAuthorizationHeaderUnauthenticated(&input, "MtlsPop"));
+#ifdef _WIN32
+        std::unique_ptr<const CERT_CONTEXT, decltype(&CertFreeCertificateContext)> certificate(
+            static_cast<PCCERT_CONTEXT>(result->bindingCertificate), CertFreeCertificateContext);
+        if (!printAuthorizationHeader(result.get()))
+        {
+            return false;
+        }
+
+        std::cout << "  Binding certificate returned: " << (certificate ? "yes" : "no") << '\n';
+        return certificate != nullptr;
+#else
+        std::cout << "  Use the downstream API for SDK-owned certificate/TLS on this platform.\n";
+        return printAuthorizationHeader(result.get());
+#endif
+    }
+
+    bool scenario12()
+    {
+        std::cout << "\nScenario 12: mTLS PoP downstream API call\n";
+        IdWebDownstreamApiInput input{};
+        IdWeb::ResultPtr<IdWebDownstreamApiResult> result(IdWebCallDownstreamApiUnauthenticated(&input, "MtlsPop"));
+        return printDownstreamApiResponse(result.get());
+    }
 }
 
 int main(int argc, char** argv)
@@ -298,6 +340,13 @@ int main(int argc, char** argv)
         succeeded = scenario8() && succeeded;
         succeeded = scenario9(inputs, user) && succeeded;
         succeeded = scenario10(inputs, user) && succeeded;
+
+        if (inputs.mtlsPop)
+        {
+            succeeded = scenario11() && succeeded;
+            succeeded = scenario12() && succeeded;
+        }
+
         return succeeded ? 0 : 1;
     }
     catch (const std::exception& error)
