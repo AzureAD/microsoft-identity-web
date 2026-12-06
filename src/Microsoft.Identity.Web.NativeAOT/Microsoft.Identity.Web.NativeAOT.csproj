@@ -78,4 +78,10 @@
   <Target Name="OverrideGcServerSetting" DependsOnTargets="WriteIlcRspFileForCompilation" BeforeTargets="IlcCompile">
     <WriteLinesToFile File="%(ManagedBinary.IlcRspFile)" Lines="--runtimeopt:gcServer=0" Overwrite="false" />
   </Target>
+
+  <Target Name="PublishNativeImportLibrary" AfterTargets="Publish"
+          Condition="'$(NativeLib)' == 'Shared' and '$(_targetOS)' == 'win'">
+    <Copy SourceFiles="$([System.IO.Path]::ChangeExtension('$(NativeBinary)', '.lib'))"
+          DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />
+  </Target>
 </Project>

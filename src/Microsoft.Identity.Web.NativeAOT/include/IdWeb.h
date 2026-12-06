@@ -14,7 +14,7 @@
  * Initialize every input field; {0} in C or {} in C++ supplies zero values and NULL pointers.
  * Supported targets use the compiler's default enum storage and structure packing.
  * Managed exceptions never unwind through the C ABI; recoverable failures return owned error results.
- * If an error result cannot be produced safely or completion delivery fails, the process terminates.
+ * Failures in error reporting are contained: a synchronous result may be NULL or an async completion may be unavailable.
  * Callbacks must not throw. Invalid pointers, double frees and fatal runtime failures are not recoverable API errors.
  */
 
@@ -80,10 +80,10 @@ typedef struct IdWebLogMessageCallbackContext
 typedef struct IdWebValidationResult
 {
     unsigned int httpResponseStatusCode; /**< HTTP response status reported by the host's preceding authentication operation. */
-    const char* correlationId; /**< Optional preceding host correlation GUID, at most 128 UTF-8 bytes; copied on submission. */
+    const char* correlationId; /**< Optional preceding host correlation GUID; copied on submission. */
     const char* errorDescription; /**< Optional zero-terminated UTF-8 host authentication error description. */
     const char* wwwAuthenticate; /**< Optional zero-terminated UTF-8 host authentication WWW-Authenticate header. */
-    const char* subjectToken; /**< Required zero-terminated UTF-8 compact JWT, at most 1 MiB; copied on submission. */
+    const char* subjectToken; /**< Required zero-terminated UTF-8 compact JWT; copied on submission. */
     const char* subjectTokenType; /**< Optional zero-terminated UTF-8 subject token type supplied by the host. */
     const char* reserved1; /**< Reserved; must be NULL. */
     const char* reserved2; /**< Reserved; must be NULL. */
@@ -115,16 +115,16 @@ typedef struct IdWebValidationResult
  */
 typedef struct IdWebDownstreamApiOptionsOverrides
 {
-    const char** scopes; /**< Borrowed scope strings; NULL/count 0 inherits named scopes. Non-NULL/count 0 explicitly clears them. */
-    unsigned int scopesCount; /**< Number of scopes, otherwise 1..64; application acquisition requires one resource/.default scope. */
+    const char** scopes; /**< Borrowed scope strings; a NULL pointer or count 0 inherits named scopes. */
+    unsigned int scopesCount; /**< Number of native scope entries, otherwise 1..256; ignored for a NULL pointer. Application acquisition requires one resource/.default scope. */
     const char* tenant; /**< Optional tenant GUID or DNS-name override for this request. */
-    const char* claimsJson; /**< Optional URL-encoded JSON-object claims request, at most 1 MiB before decoding; decoded exactly once. */
+    const char* claimsJson; /**< Optional URL-encoded JSON-object claims request; decoded exactly once. */
     const char* managedIdentityClientId; /**< Optional confidential-client override; requires exactly one certificate or signed client assertion. */
-    const char* managedIdentityBase64encodedCertificate; /**< Optional base64 certificate with private key, at most 1 MiB; never log. */
+    const char* managedIdentityBase64encodedCertificate; /**< Optional base64 certificate with private key; never log. */
     const char* azureRegion; /**< Optional region for the overridden confidential client; requires managedIdentityClientId. */
-    const char* signedClientAssertion; /**< Optional host-signed JWT, max 1 MiB; must match the selected client ID and have future exp. Can override a configured credential per request.
+    const char* signedClientAssertion; /**< Optional host-signed JWT; must match the selected client ID and have future exp. Can override a configured credential per request.
                                            Authenticates the application, including OBO, independently of validationResult.subjectToken.
-                                           Not signature-validated, logged or provider-cached; rotation alone does not bypass the access-token cache. */
+                                           Not signature-validated or logged; the credential and its assertion are request-local. Rotation alone does not bypass the access-token cache. */
     const char* fmiPath;
     int forceRefresh; /**< Must be 0 (permit cached tokens) or 1 (force refresh). Overrides the service default. */
     const char* reserved1; /**< Reserved; must be NULL. */
@@ -136,7 +136,7 @@ typedef struct IdWebDownstreamApiOptionsOverrides
     unsigned int reserved6; /**< Reserved; must be 0. */
     const char* reserved7; /**< Reserved; must be NULL. */
     const char* longRunningWebApiSessionKey;
-    const char* clientAssertionClaims; /**< Optional JSON claims forwarded unchanged to IdWeb for client assertion creation, at most 1 MiB. */
+    const char* clientAssertionClaims; /**< Optional JSON claims forwarded unchanged to IdWeb for client assertion creation. */
     const char* reserved8; /**< Reserved; must be NULL. */
 } IdWebDownstreamApiOptionsOverrides, IdWebAuthorizationHeaderOptionsOverrides;
 
@@ -157,7 +157,7 @@ typedef struct IdWebDownstreamAuthorizationHeaderInput
  * Token and acquisition settings are supplied through the embedded overrides.
  * The named service's ProtocolScheme accepts case-insensitive MTLS_POP for authenticated
  * application acquisition and MTLS for certificate-only authentication without token acquisition.
- * HTTPS redirects follow HTTP-client defaults and clear Authorization; the shared deadline covers acquisition/response.
+ * HTTPS redirects and timeouts follow managed HTTP-client defaults; redirects clear Authorization.
  * App-only MTLS_POP requires an acquired private-key binding certificate; the SDK retains
  * it for TLS internally. Anonymous/user-bound calls fail rather than falling back.
  * MTLS instead selects the configured application's certificate, sends no Authorization
@@ -169,7 +169,7 @@ typedef struct IdWebDownstreamApiInput
 {
     const char* correlationId; /**< Optional GUID string; NULL/blank inherits valid context correlation, otherwise generates an ID. Invalid nonblank values generate a fresh ID. */
     const char* contentType; /**< Optional UTF-8 request media type; content defaults to application/json when present. */
-    const char* inputBody; /**< Optional borrowed zero-terminated UTF-8 request body, at most 1 MiB; NULL omits the body. */
+    const char* inputBody; /**< Optional borrowed zero-terminated UTF-8 request body; NULL omits the body. */
     const char* acceptHeader; /**< Optional UTF-8 Accept header value. */
     IdWebDownstreamApiOptionsOverrides overrides; /**< Embedded token/acquisition settings; the acquired header is applied to the initial HTTP request. */
 } IdWebDownstreamApiInput;
@@ -207,7 +207,7 @@ typedef struct IdWebDownstreamApiResult
     const char* correlationId; /**< Correlation GUID for this operation. */
     const char* errorDescription; /**< Optional managed type/message or downstream error body; may contain sensitive data. */
     const char* wwwAuthenticate; /**< Owned UTF-8 acquisition challenge for forwarding upstream, or downstream challenge; NULL when absent. */
-    const char* downstreamApiResult; /**< Optional owned zero-terminated UTF-8 response body, max 16 MiB. */
+    const char* downstreamApiResult; /**< Optional owned zero-terminated UTF-8 response body. */
 } IdWebDownstreamApiResult;
 
 /**
@@ -287,7 +287,7 @@ IDWEB_API const IdWebDownstreamAuthorizationHeaderResult* IDWEB_CALLTYPE IdWebGe
 /**
  * Acquires a token and synchronously calls a named HTTPS API with optional host-authenticated user context.
  * Flow follows named RequestAppToken, then context presence; required OBO never falls back.
- * HTTPS redirects follow HTTP-client defaults and clear Authorization; one deadline covers acquisition and response.
+ * HTTPS redirects and timeouts follow managed HTTP-client defaults; redirects clear Authorization.
  * Non-2xx results retain the response body when available.
  * @param validationResult Optional exchange context; parsed, not authenticated or decrypted by this API.
  * @param input Required HTTP input; all borrowed UTF-8 strings remain valid until return.
@@ -300,7 +300,7 @@ IDWEB_API const IdWebDownstreamApiResult* IDWEB_CALLTYPE IdWebCallDownstreamApi(
 /**
  * Acquires an application token and synchronously calls a named HTTPS API without inbound user context.
  * Outbound access is authenticated with configured credentials; selecting OBO fails without fallback.
- * HTTPS redirects follow HTTP-client defaults and clear Authorization; one deadline covers acquisition and response.
+ * HTTPS redirects and timeouts follow managed HTTP-client defaults; redirects clear Authorization.
  * Non-2xx results retain the response body when available.
  * @param input Required HTTP input; all borrowed UTF-8 strings remain valid until return.
  * @param downstreamApiName Required borrowed UTF-8 DownstreamApis entry name selecting scopes and an HTTPS BaseUrl.
@@ -312,7 +312,7 @@ IDWEB_API const IdWebDownstreamApiResult* IDWEB_CALLTYPE IdWebCallDownstreamApiU
 /**
  * Submits header acquisition with optional host-authenticated user context, copying inputs before return.
  * Named RequestAppToken, then context presence select the flow; required OBO never falls back.
- * Completes exactly once on success or failure, possibly inline before this function returns.
+ * Normally completes exactly once on success or failure, possibly inline before this function returns.
  * @param validationResult Optional exchange context; parsed, not authenticated or decrypted by this API.
  * @param input Required borrowed header input; explicit scopes override named scopes.
  * @param downstreamApiName Optional borrowed UTF-8 entry name in DownstreamApis; NULL requires explicit scopes.
@@ -327,7 +327,7 @@ IDWEB_API void IDWEB_CALLTYPE IdWebGetAuthorizationHeaderAsync(
 /**
  * Submits header acquisition without inbound user context, copying inputs before return.
  * Uses configured application credentials, not anonymous access; OBO selection fails without fallback.
- * Completes exactly once on success or failure, possibly inline before this function returns.
+ * Normally completes exactly once on success or failure, possibly inline before this function returns.
  * @param input Required borrowed header input with acquisition options and optional explicit scopes.
  * @param downstreamApiName Optional borrowed UTF-8 entry name in DownstreamApis; NULL requires explicit scopes.
  * @param completionCallback Required completion receiving an independently owned header result.
@@ -341,9 +341,9 @@ IDWEB_API void IDWEB_CALLTYPE IdWebGetAuthorizationHeaderUnauthenticatedAsync(
 /**
  * Submits an authenticated HTTPS call with optional user context, copying UTF-8 strings before return.
  * Flow follows named RequestAppToken, then context presence.
- * One deadline covers acquisition, redirects and response.
+ * Acquisition and HTTP timeouts follow managed SDK/client behavior, without an additional native deadline.
  * HTTPS redirects follow HTTP-client defaults and clear Authorization.
- * Completes exactly once on success or failure, possibly inline before this function returns.
+ * Normally completes exactly once on success or failure, possibly inline before this function returns.
  * @param validationResult Optional host-authenticated exchange context; this API only parses its assertion.
  * @param input Required borrowed HTTP input with optional same-origin path/body overrides.
  * @param downstreamApiName Required borrowed UTF-8 DownstreamApis entry name selecting scopes and an HTTPS BaseUrl.
@@ -358,8 +358,8 @@ IDWEB_API void IDWEB_CALLTYPE IdWebCallDownstreamApiAsync(
 /**
  * Submits an authenticated HTTPS call without user context, copying UTF-8 strings before return.
  * Uses configured application credentials; OBO selection fails without fallback.
- * HTTPS redirects follow HTTP-client defaults and clear Authorization; one deadline covers acquisition/redirects/response.
- * Completes exactly once on success or failure, possibly inline.
+ * HTTPS redirects and timeouts follow managed HTTP-client defaults; redirects clear Authorization.
+ * Normally completes exactly once on success or failure, possibly inline.
  * @param input Required borrowed HTTP input with optional same-origin path/body overrides.
  * @param downstreamApiName Required borrowed UTF-8 DownstreamApis entry name selecting scopes and an HTTPS BaseUrl.
  * @param completionCallback Required completion receiving an independently owned HTTP result.
