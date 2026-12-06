@@ -106,6 +106,20 @@ namespace Microsoft.Identity.Web
         public bool UseFastUnboundedCache { get; set; }
 
         /// <summary>
+        /// When set to <see langword="true"/>, token acquisition doesn't run MSAL instance discovery
+        /// and authority validation (MSAL <c>WithInstanceDiscovery(false)</c>), so MSAL doesn't call
+        /// https://login.microsoftonline.com to validate the authority.
+        /// <para>
+        /// Defaults to <see langword="false"/>. Set it to <see langword="true"/> for an authority that
+        /// is configured with <see cref="Instance"/> and <see cref="TenantId"/> on a host that instance
+        /// discovery doesn't know, for example a private cloud or an Entra-compatible test identity
+        /// provider. Only use it with an authority you trust. This can be set via configuration
+        /// (e.g. <c>"AzureAd": { "DisableInstanceDiscovery": true }</c>).
+        /// </para>
+        /// </summary>
+        public bool DisableInstanceDiscovery { get; set; }
+
+        /// <summary>
         /// When set to <see langword="true"/>, the application token cache (client credentials,
         /// i.e. <c>AcquireTokenForClient</c>) is partitioned by the audience (resource) of the
         /// requested token.
