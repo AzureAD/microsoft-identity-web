@@ -8,6 +8,38 @@
     <EnablePackageValidation>false</EnablePackageValidation>
     <TrimmerSingleWarn>false</TrimmerSingleWarn>
     <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
+    <!--
+      Configuration generation traverses credential and certificate members that are not supported JSON inputs.
+      SYSLIB1100: Some runtime-only types cannot be handled by the configuration binding generator.
+      SYSLIB1101: Some runtime-only properties cannot be handled by the configuration binding generator.
+      SYSLIB0026: Generated certificate binding calls the obsolete parameterless X509Certificate2 constructor.
+      SYSLIB0027: Generated certificate binding accesses the obsolete PublicKey.Key property.
+      SYSLIB0028: Generated certificate binding accesses the obsolete X509Certificate2.PrivateKey property.
+    -->
+    <NoWarn>$(NoWarn);SYSLIB1100;SYSLIB1101;SYSLIB0026;SYSLIB0027;SYSLIB0028</NoWarn>
+    <!--
+      Retained for managed dependency compatibility; suppression does not preserve metadata or enable dynamic code.
+      IL2026: Calls to RequiresUnreferencedCode APIs may depend on members removed by trimming.
+      IL3050: Calls to RequiresDynamicCode APIs may require runtime code generation unavailable under Native AOT.
+      IL2070: Reflection receiver types do not prove that the required members are preserved.
+    -->
+    <NoWarn>$(NoWarn);IL2026;IL3050;IL2070</NoWarn>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <OptimizationPreference>Speed</OptimizationPreference>
+    <UseWindowsThreadPool>false</UseWindowsThreadPool>
+    <ServerGarbageCollection>true</ServerGarbageCollection>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="$([MSBuild]::IsOSPlatform('Windows'))">
+    <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
+    <ControlFlowGuard>Guard</ControlFlowGuard>
+    <DefineConstants>$(DefineConstants);WINDOWS</DefineConstants>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="$([MSBuild]::IsOSPlatform('Linux'))">
+    <RuntimeIdentifiers>linux-x64;linux-arm64</RuntimeIdentifiers>
   </PropertyGroup>
 
   <ItemGroup>
@@ -20,9 +52,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Compliance.Redaction" Version="$(NetTenRuntimeVersion)" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="$(MicrosoftExtensionsDependencyInjectionVersion)" />
     <PackageReference Include="Microsoft.Extensions.Http" Version="$(NetTenRuntimeVersion)" />
     <PackageReference Include="Microsoft.Extensions.Logging.Configuration" Version="$(NetTenRuntimeVersion)" />
+    <PackageReference Include="Microsoft.Extensions.Telemetry" Version="$(NetTenRuntimeVersion)" />
   </ItemGroup>
 
   <ItemGroup>
@@ -31,4 +65,17 @@
     <AdditionalFiles Include="InternalAPI.Shipped.txt" />
     <AdditionalFiles Include="InternalAPI.Unshipped.txt" />
   </ItemGroup>
+
+  <Target Name="RemoveUnusedNativeAssemblies" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <!-- Native shared libraries do not use the ASP.NET Core in-process IIS host. -->
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
+                            Condition="'%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'aspnetcorev2_inprocess.dll'" />
+    </ItemGroup>
+  </Target>
+
+  <!-- Link server GC support while defaulting to workstation GC. -->
+  <Target Name="OverrideGcServerSetting" DependsOnTargets="WriteIlcRspFileForCompilation" BeforeTargets="IlcCompile">
+    <WriteLinesToFile File="%(ManagedBinary.IlcRspFile)" Lines="--runtimeopt:gcServer=0" Overwrite="false" />
+  </Target>
 </Project>

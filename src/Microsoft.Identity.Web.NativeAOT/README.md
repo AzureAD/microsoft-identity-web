@@ -135,10 +135,18 @@ application and `DownstreamApis` for named downstream services. Arbitrary
 managed plugin activation is not supported under AOT.
 
 Configure additional applications as root sections with credentials and
-`Instance` or `Authority`, or under `Applications`. `Name`, when supplied on a
-root application, is its selector; otherwise use the section key. Set the named
-service's `AcquireTokenOptions.AuthenticationOptionsName` to select it. Names are
-case-insensitive and must be unique; unknown names fail.
+`Instance` or `Authority`, or under `Applications`. A nonempty `Name` on a root
+application is its selector; otherwise `AzureAd` uses `S2SAuthentication` and
+other root applications use the section key. Set the named service's
+`AcquireTokenOptions.AuthenticationOptionsName` to select it. Application names
+are case-sensitive, matching managed IdWeb named options, and must be unique;
+unknown names fail. For example, `Other`, `other` and `OTHER` are distinct
+selectors. Configuration keys and section lookup remain case-insensitive.
+To configure applications whose selectors differ only by case, use distinct
+root sections with explicit `Name` values; configuration keys themselves cannot
+distinguish casing.
+Application options default `SendX5C` to `true`; set `SendX5C` to `false`
+explicitly to disable sending the certificate chain.
 
 Header and HTTP inputs each contain a top-level `correlationId` and shared,
 embedded `overrides`. `IdWebDownstreamApiOptionsOverrides` and
@@ -241,6 +249,8 @@ settings bind to the managed cache options:
 ```
 
 `SizeLimit` is measured in serialized-cache bytes; zero prevents retention.
+The four settings above plus `TrackLinkedCacheEntries` and `TrackStatistics` are
+bound explicitly; runtime-only cache properties are not configuration inputs.
 These settings do not configure MSAL's managed-identity cache. There are no
 native cache callbacks, distributed-cache providers, account-removal exports
 or raw refresh-token import/export.
@@ -309,17 +319,19 @@ additional response metadata or a separate observed HTTP-status field.
 
 Error descriptions, metadata and response bodies may contain sensitive data;
 do not log them automatically. The process-wide log callback emits fixed facade
-diagnostics and forwards managed IdWeb/MSAL/HttpClient messages, preserving
-managed text/redaction and including category/event IDs. SDK events use standard
-`Logging:LogLevel` configuration and category filters (default: Information).
-Existing managed PII settings are passed through unchanged; there are no
-native-specific logging switches or additional redaction rules.
-SDK text can expose identifiers, URLs and provider diagnostics; use it only
-in trusted diagnostic environments.
+diagnostics and forwards managed IdWeb/MSAL/HttpClient messages with category/event
+IDs. The .NET logging pipeline redacts classified values as `[Redacted]` before
+callback delivery. SDK events use standard `Logging:LogLevel` configuration and
+category filters (default: Information); managed PII settings still apply.
+Redaction does not scrub arbitrary unclassified or preformatted text, which can
+expose identifiers, URLs and provider diagnostics. Protect diagnostic output.
 `IdWebLogMessageCallbackContext` contains `message` followed by `level`.
 C severity names are `IdWebLogLevelTrace` through `IdWebLogLevelNone`,
 with values 0 through 6.
 Free every delivered log message.
+Logging from within the callback can invoke it recursively; prevent unbounded
+recursion. If a drain is interrupted, delivery stays closed, and reassignment is
+allowed once active callbacks finish.
 `IdWebUnassignLogMessageCallback()` must drain successfully before callback
 code or context is released.
 
@@ -336,4 +348,5 @@ From the repository root, using the repository-configured package sources:
 
 ```powershell
 dotnet publish .\src\Microsoft.Identity.Web.NativeAOT\Microsoft.Identity.Web.NativeAOT.csproj -c Release -f net10.0 -r win-x64 -p:TargetFrameworks=net10.0
+dotnet test .\tests\Microsoft.Identity.Web.NativeAOT.Tests\Microsoft.Identity.Web.NativeAOT.Tests.csproj -c Release -f net10.0 -p:TargetFrameworks=net10.0
 ```
