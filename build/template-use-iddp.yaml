@@ -4,4 +4,53 @@ steps:
       --source 'https://identitydivision.pkgs.visualstudio.com/_packaging/IDDP/nuget/v3/index.json' `
       --configfile "$(Build.SourcesDirectory)/NuGet.Config"
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-  displayName: 'Use internal IDDP NuGet feed only'
+  displayName: 'Use internal IDDP NuGet feed'
+
+- task: DownloadPipelineArtifact@2
+  displayName: 'Download the signed MSAL bridge package'
+  condition: and(succeeded(), eq(variables['Build.Reason'], 'Manual'), ne(variables['CacheBridgeMsalBuildId'], '0'))
+  inputs:
+    buildType: specific
+    project: DevEx
+    definition: '2667'
+    buildVersionToDownload: specific
+    pipelineId: '$(CacheBridgeMsalBuildId)'
+    artifactName: drop_build_main
+    itemPattern: '3P/Microsoft.Identity.Client.*.nupkg'
+    targetPath: '$(Pipeline.Workspace)/CacheBridgeMsal'
+
+- pwsh: |
+    $ErrorActionPreference = 'Stop'
+    $packageId = 'Microsoft.Identity.Client'
+    [xml] $props = Get-Content -LiteralPath Directory.Build.props -Raw
+    $version = $props.SelectSingleNode('/Project/PropertyGroup/MicrosoftIdentityClientVersion').InnerText
+    $feed = Join-Path '$(Pipeline.Workspace)' 'CacheBridgeMsal/3P'
+    if (-not (Test-Path -LiteralPath (Join-Path $feed "$packageId.$version.nupkg") -PathType Leaf)) {
+        throw "Official build $(CacheBridgeMsalBuildId) did not supply $packageId $version."
+    }
+
+    $configPath = (Resolve-Path -LiteralPath NuGet.Config).Path
+    [xml] $config = Get-Content -LiteralPath $configPath -Raw
+    $source = $config.CreateElement('add')
+    $source.SetAttribute('key', 'CacheBridgeMsal')
+    $source.SetAttribute('value', $feed)
+    $null = $config.configuration.packageSources.AppendChild($source)
+
+    $mapping = $config.CreateElement('packageSourceMapping')
+    $null = $config.configuration.AppendChild($mapping)
+    $null = $mapping.AppendChild($config.CreateElement('clear'))
+    foreach ($entry in @(@{Key = 'NuGet'; Pattern = '*'}, @{Key = 'CacheBridgeMsal'; Pattern = $packageId})) {
+        $mappedSource = $config.CreateElement('packageSource')
+        $mappedSource.SetAttribute('key', $entry.Key)
+        $pattern = $config.CreateElement('package')
+        $pattern.SetAttribute('pattern', $entry.Pattern)
+        $null = $mappedSource.AppendChild($pattern)
+        $null = $mapping.AppendChild($mappedSource)
+    }
+    $config.Save($configPath)
+
+    # A pre-populated global cache bypasses NuGet source mapping.
+    $cache = Join-Path '$(Agent.TempDirectory)' 'cache-bridge-nuget/'
+    Write-Host "##vso[task.setvariable variable=NUGET_PACKAGES]$cache"
+  displayName: 'Restore the exact MSAL bridge from the signed artifact'
+  condition: and(succeeded(), eq(variables['Build.Reason'], 'Manual'), ne(variables['CacheBridgeMsalBuildId'], '0'))

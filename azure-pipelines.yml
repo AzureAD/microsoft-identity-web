@@ -7,6 +7,15 @@ pr:
     include:
       - master
 
+parameters:
+- name: CacheBridgeMsalBuildId
+  displayName: 'Official MSAL artifact build ID (0 = restore from IDDP)'
+  type: number
+  default: 0
+
+variables:
+  CacheBridgeMsalBuildId: ${{ parameters.CacheBridgeMsalBuildId }}
+
 stages:
 
 # Full multi-TFM build + unit tests. The unit test project targets .NET Framework
