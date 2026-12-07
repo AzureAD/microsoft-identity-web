@@ -80,7 +80,9 @@
 
   <PropertyGroup Label="Common dependency versions">
     <MicrosoftIdentityModelVersion Condition="'$(MicrosoftIdentityModelVersion)' == ''">8.15.0</MicrosoftIdentityModelVersion>
-    <MicrosoftIdentityClientVersion Condition="'$(MicrosoftIdentityClientVersion)' == ''">4.83.4-cache-bridge-preview.2</MicrosoftIdentityClientVersion>
+    <!-- Cache-bridge servicing: MSAL is pinned exactly and not overridable from the environment. Directory.Build.targets guards global property overrides. -->
+    <MicrosoftIdentityClientVersion>4.83.4-cache-bridge-preview.2</MicrosoftIdentityClientVersion>
+    <CacheBridgeVersionGuardEnabled>true</CacheBridgeVersionGuardEnabled>
     <MicrosoftIdentityAbstractionsVersion Condition="'$(MicrosoftIdentityAbstractionsVersion)' == ''">12.0.0</MicrosoftIdentityAbstractionsVersion>
     <FxCopAnalyzersVersion>3.3.0</FxCopAnalyzersVersion>
     <SystemTextEncodingsWebVersion>4.7.2</SystemTextEncodingsWebVersion>

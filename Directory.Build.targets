@@ -1,0 +1,24 @@
+<Project>
+  <!--
+    Cache-bridge servicing guards. Projects that do not import the root Directory.Build.props
+    (dev apps and standalone tools) do not set CacheBridgeVersionGuardEnabled and are not checked.
+  -->
+  <PropertyGroup>
+    <CacheBridgeMsalVersion>4.83.4-cache-bridge-preview.2</CacheBridgeMsalVersion>
+    <CacheBridgeIdWebVersion>4.9.1-cache-bridge-preview.2</CacheBridgeIdWebVersion>
+  </PropertyGroup>
+
+  <Target Name="CacheBridgeMsalGuard"
+          BeforeTargets="CollectPackageReferences;Restore;Build"
+          Condition="'$(CacheBridgeVersionGuardEnabled)' == 'true'">
+    <Error Condition="'$(MicrosoftIdentityClientVersion)' != '$(CacheBridgeMsalVersion)'"
+           Text="Cache-bridge branch requires MSAL $(CacheBridgeMsalVersion) but MicrosoftIdentityClientVersion is '$(MicrosoftIdentityClientVersion)'." />
+  </Target>
+
+  <Target Name="CacheBridgeIdWebVersionGuard"
+          BeforeTargets="GenerateNuspec"
+          Condition="'$(CacheBridgeVersionGuardEnabled)' == 'true' and '$(IsPackable)' != 'false'">
+    <Error Condition="'$(PackageVersion)' != '$(CacheBridgeIdWebVersion)' and !$(PackageVersion.StartsWith('1.0.0-'))"
+           Text="Cache-bridge branch may only pack $(CacheBridgeIdWebVersion) (or CI 1.0.0-* builds); got '$(PackageVersion)'." />
+  </Target>
+</Project>
