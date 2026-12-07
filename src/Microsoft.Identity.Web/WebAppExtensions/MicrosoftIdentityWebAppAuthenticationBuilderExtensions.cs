@@ -397,18 +397,6 @@ namespace Microsoft.Identity.Web
                     }
 
                     options.TokenValidationParameters.EnableAadSigningKeyIssuerValidation();
-                    var messageReceivedHandler = options.Events.OnMessageReceived;
-                    options.Events.OnMessageReceived = async context =>
-                    {
-                        if (messageReceivedHandler != null)
-                        {
-                            await messageReceivedHandler(context).ConfigureAwait(false);
-                        }
-
-                        context.Options.TokenValidationParameters.ConfigurationManager ??=
-                            context.Options.ConfigurationManager as BaseConfigurationManager
-                            ?? new ValidationConfigurationManager(context.Options.ConfigurationManager!);
-                    };
 
                     // Avoids having users being presented the select account dialog when they are already signed-in
                     // for instance when going through incremental consent
@@ -484,6 +472,13 @@ namespace Microsoft.Identity.Web
 
                         diagnostics.Subscribe(options.Events);
                     }
+                })
+                .PostConfigure(options =>
+                {
+                    // OIDC post-configuration has now created the manager, including for static metadata.
+                    options.TokenValidationParameters.ConfigurationManager ??=
+                        options.ConfigurationManager as BaseConfigurationManager
+                        ?? new ValidationConfigurationManager(options.ConfigurationManager!);
                 });
         }
 

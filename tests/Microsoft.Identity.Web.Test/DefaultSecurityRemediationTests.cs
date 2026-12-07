@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
@@ -10,9 +11,11 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Primitives;
 using Microsoft.Identity.Web.Internal;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Protocols;
@@ -43,16 +46,24 @@ public class DefaultSecurityRemediationTests
         var configuration = new OpenIdConnectConfiguration
         {
             Issuer = Issuer("{tenantid}"),
+            AuthorizationEndpoint = "https://idp.example/authorize",
             JsonWebKeySet = new JsonWebKeySet(),
         };
         configuration.JsonWebKeySet.Keys.Add(jwk);
         configuration.SigningKeys.Add(jwk);
-        IConfigurationManager<OpenIdConnectConfiguration> manager = useStaticConfiguration
-            ? new StaticConfigurationManager<OpenIdConnectConfiguration>(configuration)
-            : new TestConfigurationManager(configuration);
-        var validationManager = new TestConfigurationManager(configuration);
-        bool existingHandlerCalled = false;
+        var manager = new TestConfigurationManager(configuration);
+        var validationManager = new StaticConfigurationManager<OpenIdConnectConfiguration>(configuration);
+        Exception? failure = null;
         var services = new ServiceCollection();
+        services.AddSingleton(new OpenIdConnectEvents
+        {
+            OnRemoteFailure = context =>
+            {
+                failure = context.Failure;
+                context.HandleResponse();
+                return Task.CompletedTask;
+            },
+        });
         services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
         services.AddLogging();
         services.AddAuthentication(OpenIdConnectDefaults.AuthenticationScheme)
@@ -61,51 +72,67 @@ public class DefaultSecurityRemediationTests
                 options.Instance = "https://login.microsoftonline.com/";
                 options.TenantId = "organizations";
                 options.ClientId = ClientId;
-                options.ConfigurationManager = manager;
+                options.EventsType = typeof(OpenIdConnectEvents);
+                options.TokenValidationParameters.ValidIssuer = configuration.Issuer;
+                if (useStaticConfiguration)
+                {
+                    options.Configuration = configuration;
+                }
+                else
+                {
+                    options.ConfigurationManager = manager;
+                }
+
                 if (useExplicitValidationManager)
                 {
                     options.TokenValidationParameters.ConfigurationManager = validationManager;
                 }
-
-                options.Events.OnMessageReceived = _ =>
-                {
-                    existingHandlerCalled = true;
-                    return Task.CompletedTask;
-                };
             });
         using var provider = services.BuildServiceProvider();
         var options = provider.GetRequiredService<IOptionsMonitor<OpenIdConnectOptions>>()
             .Get(OpenIdConnectDefaults.AuthenticationScheme);
-        var context = new Microsoft.AspNetCore.Authentication.OpenIdConnect.MessageReceivedContext(
-            new DefaultHttpContext(),
-            new AuthenticationScheme(OpenIdConnectDefaults.AuthenticationScheme, null, typeof(OpenIdConnectHandler)),
-            options,
-            new AuthenticationProperties());
+        using var challengeScope = provider.CreateScope();
+        var challenge = new DefaultHttpContext { RequestServices = challengeScope.ServiceProvider };
+        challenge.Request.Scheme = "https";
+        challenge.Request.Host = new HostString("app.example");
+        await challenge.ChallengeAsync(OpenIdConnectDefaults.AuthenticationScheme);
+        var redirect = new Uri(challenge.Response.Headers.Location.ToString());
+        using var callbackScope = provider.CreateScope();
+        var callback = new DefaultHttpContext { RequestServices = callbackScope.ServiceProvider };
+        callback.Request.Scheme = challenge.Request.Scheme;
+        callback.Request.Host = challenge.Request.Host;
+        callback.Request.Path = options.CallbackPath;
+        callback.Request.Method = HttpMethods.Post;
+        callback.Request.ContentType = "application/x-www-form-urlencoded";
+        callback.Request.Headers.Cookie = string.Join("; ", challenge.Response.Headers.SetCookie.Select(c => c!.Split(';')[0]));
+        callback.Request.Form = new FormCollection(new Dictionary<string, StringValues>
+        {
+            ["state"] = QueryHelpers.ParseQuery(redirect.Query)["state"],
+            ["id_token"] = Sign(key, OtherTenant, "2.0", ClientId),
+        });
+        var handlers = callback.RequestServices.GetRequiredService<IAuthenticationHandlerProvider>();
+        var oidcHandler = Assert.IsType<OpenIdConnectHandler>(
+            await handlers.GetHandlerAsync(callback, OpenIdConnectDefaults.AuthenticationScheme));
 
         // Act
-        await options.Events.MessageReceived(context);
-        options.TokenValidationParameters.ValidIssuer = configuration.Issuer;
-        options.TokenValidationParameters.IssuerSigningKey = jwk;
+        Assert.True(await oidcHandler.HandleRequestAsync());
         var handler = new JsonWebTokenHandler();
-        TokenValidationResult rejected = await handler.ValidateTokenAsync(
-            Sign(key, OtherTenant, "2.0", ClientId), options.TokenValidationParameters);
         TokenValidationResult accepted = await handler.ValidateTokenAsync(
             Sign(key, KeyTenant, "2.0", ClientId), options.TokenValidationParameters);
 
         // Assert
-        Assert.True(existingHandlerCalled);
         Assert.NotNull(options.TokenValidationParameters.ConfigurationManager);
         if (useExplicitValidationManager)
         {
             Assert.Same(validationManager, options.TokenValidationParameters.ConfigurationManager);
         }
-        else if (!useStaticConfiguration)
+        else if (useStaticConfiguration)
         {
-            Assert.Same(manager, options.TokenValidationParameters.ConfigurationManager);
+            Assert.Same(options.ConfigurationManager, options.TokenValidationParameters.ConfigurationManager);
         }
 
-        Assert.False(rejected.IsValid);
-        Assert.Contains("IDX40005", rejected.Exception.Message, StringComparison.Ordinal);
+        Assert.NotNull(failure);
+        Assert.Contains("IDX40005", failure.ToString(), StringComparison.Ordinal);
         Assert.True(accepted.IsValid, accepted.Exception?.ToString());
     }
 
@@ -176,7 +203,7 @@ public class DefaultSecurityRemediationTests
             SigningCredentials = new SigningCredentials(key, SecurityAlgorithms.RsaSha256),
         });
 
-    private sealed class TestConfigurationManager : BaseConfigurationManager, IConfigurationManager<OpenIdConnectConfiguration>
+    private sealed class TestConfigurationManager : IConfigurationManager<OpenIdConnectConfiguration>
     {
         private readonly OpenIdConnectConfiguration _configuration;
 
@@ -185,10 +212,7 @@ public class DefaultSecurityRemediationTests
         public Task<OpenIdConnectConfiguration> GetConfigurationAsync(CancellationToken cancellationToken)
             => Task.FromResult(_configuration);
 
-        public override Task<BaseConfiguration> GetBaseConfigurationAsync(CancellationToken cancellationToken)
-            => Task.FromResult<BaseConfiguration>(_configuration);
-
-        public override void RequestRefresh()
+        public void RequestRefresh()
         {
         }
     }
