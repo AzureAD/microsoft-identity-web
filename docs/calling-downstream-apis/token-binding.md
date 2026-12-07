@@ -105,6 +105,63 @@ builder.Services.AddDownstreamApi(
     builder.Configuration.GetSection("DownstreamApi"));
 ```
 
+### Custom protocols and certificate-aware HTTP clients
+
+`IDownstreamApi` and `MicrosoftIdentityMessageHandler` use
+`IAuthorizationHeaderProvider2` when available. A provider can return an
+`AuthorizationHeaderInformation` containing both its authorization header and
+`BindingCertificate`; custom protocols do not need to use the `MTLS_POP` name.
+An explicit rich-provider override takes precedence. Existing
+`BaseAuthorizationHeaderProvider` subclasses that override only
+`CreateAuthorizationHeaderAsync` keep that override for non-`MTLS_POP` requests;
+override `CreateAuthorizationHeaderInformationAsync` to return a binding
+certificate for a custom protocol.
+
+For request-bound proofs, obtain the finalized request through
+`options.AcquireTokenOptions.GetHttpRequestMessage()` and use its `Method`,
+`RequestUri`, headers, and content as the authoritative signing input.
+The request context is isolated for each acquisition, including retries.
+Do not reconstruct an exact signing URI from `BaseUrl`, `RelativePath`, or
+`GetApiUrl()`: the existing scalar helper normalizes leading slashes and cannot
+represent every exact URI. For example, `//resource` and `/resource` can identify
+different resources; the attached request preserves that distinction even when
+the scalar helper does not.
+
+For automatic certificate selection, the `IMsalHttpClientFactory` supplied to
+`IDownstreamApi` must also implement `IMsalMtlsHttpClientFactory`.
+`MicrosoftIdentityMessageHandler` accepts an `IMsalMtlsHttpClientFactory` directly
+and uses a default mTLS-only factory when one is not supplied. On each acquisition,
+including a claims-challenge retry, the library calls `GetHttpClient(certificate)`
+with the certificate returned alongside that attempt's header. A custom factory
+must configure its returned transport with that exact certificate and use
+certificate-specific clients so rotation does not retain the previous certificate.
+
+For compatibility with existing native mTLS behavior, `IDownstreamApi` falls back
+to its ordinary named or unnamed `IHttpClientFactory` client if the supplied MSAL
+factory does not implement `IMsalMtlsHttpClientFactory`. **This fallback does not
+install or verify the returned binding certificate.** The application must
+configure the matching certificate and handle rotation itself. Use the
+certificate-aware factory path when the library should select transport from
+the provider's certificate.
+
+Certificate-aware clients do not automatically inherit named-client settings.
+Configure proxies, timeouts, default headers, and resilience handlers on the
+clients returned by the certificate-aware factory. A certificate-bound
+`MicrosoftIdentityMessageHandler` send also bypasses its `InnerHandler` pipeline:
+put required handlers in the factory's returned client, or before the identity
+handler in the outer pipeline.
+
+The default certificate-aware factory limits buffered responses to **1 MiB**,
+as it does for native mTLS. `IDownstreamApi` buffers responses; for larger
+responses, supply a certificate-aware factory whose clients set an explicitly
+larger `MaxResponseContentBufferSize`. The message handler sends internally with
+`ResponseHeadersRead`, so its outer `HttpClient` caller controls response buffering
+and can request streaming with `HttpCompletionOption.ResponseHeadersRead`.
+On modern .NET targets, cancellation is propagated to request-body buffering when
+cloning a bound request or retry. Older targets lack the cancellable buffering API;
+cancellation is checked before and after buffering rather than abandoning an
+in-progress serialization.
+
 ### API Server Configuration
 
 The downstream API must validate both the token and the certificate binding. Here's a complete example:

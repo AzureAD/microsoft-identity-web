@@ -3,15 +3,19 @@
 
 using System;
 using System.Collections.Generic;
+using System.Net;
+using System.Net.Http;
 using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Microsoft.Identity.Abstractions;
 using Microsoft.Identity.Client;
 using Microsoft.Identity.Web.Test.Common;
 using Microsoft.Identity.Web.Extensibility;
+using NSubstitute;
 using Xunit;
 
 namespace Microsoft.Identity.Web.Test
@@ -22,6 +26,133 @@ namespace Microsoft.Identity.Web.Test
         public BaseAuthorizationHeaderProviderTest()
         {
             TokenAcquirerFactory.ResetDefaultInstance(); // Test only
+        }
+
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(true, false)]
+        [InlineData(false, true)]
+        [InlineData(true, true)]
+        public async Task Consumers_PreserveInheritedLegacyOverride_AndPreferExplicitRichOverride(bool useMessageHandler, bool overrideRich)
+        {
+            // Arrange
+            var services = new ServiceCollection();
+            services.AddSingleton(Substitute.For<ITokenAcquisition>());
+            using var serviceProvider = services.BuildServiceProvider();
+            BaseAuthorizationHeaderProvider provider = overrideRich
+                ? new RichAuthorizationHeaderProvider(serviceProvider)
+                : new InheritedLegacyAuthorizationHeaderProvider(serviceProvider);
+            string expectedHeader = overrideRich ? "Custom rich" : "Custom legacy";
+            using var transport = new ProviderTestHandler(expectedHeader);
+            using var transportClient = new HttpClient(transport);
+            var httpFactory = Substitute.For<IHttpClientFactory>();
+            httpFactory.CreateClient(Arg.Any<string>()).Returns(transportClient);
+
+            // Act
+            if (useMessageHandler)
+            {
+                using var handler = new MicrosoftIdentityMessageHandler(provider, new MicrosoftIdentityMessageHandlerOptions
+                {
+                    ProtocolScheme = "Custom",
+                    Scopes = { "scope" },
+                })
+                {
+                    InnerHandler = new ProviderTestHandler(expectedHeader),
+                };
+                using var client = new HttpClient(handler);
+                using var response = await client.GetAsync("https://api.example.com/");
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            }
+            else
+            {
+                var api = new DownstreamApi(provider, Substitute.For<IOptionsMonitor<DownstreamApiOptions>>(),
+                    httpFactory, Microsoft.Extensions.Logging.Abstractions.NullLogger<DownstreamApi>.Instance);
+                using var response = await api.CallApiAsync(new DownstreamApiOptions
+                {
+                    BaseUrl = "https://api.example.com/",
+                    ProtocolScheme = "Custom",
+                    Scopes = new[] { "scope" },
+                });
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            }
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task RichNativeTokenBinding_PreservesDefaultBindingCertificate(bool overrideLegacy)
+        {
+            // Arrange
+            var tokenAcquisition = Substitute.For<ITokenAcquisition>();
+            var authenticationResult = new AuthenticationResult(
+                "native-token", false, null, DateTimeOffset.UtcNow.AddHours(1), DateTimeOffset.UtcNow.AddHours(1),
+                null, null, null, new[] { "scope" }, Guid.NewGuid());
+            byte[] certificateBytes = Convert.FromBase64String(TestConstants.CertificateX5c);
+#if NET9_0_OR_GREATER
+            using var certificate = System.Security.Cryptography.X509Certificates.X509CertificateLoader.LoadCertificate(certificateBytes);
+#else
+            using var certificate = new System.Security.Cryptography.X509Certificates.X509Certificate2(certificateBytes);
+#endif
+            authenticationResult.BindingCertificate = certificate;
+            tokenAcquisition.GetAuthenticationResultForAppAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<TokenAcquisitionOptions>())
+                .Returns(authenticationResult);
+            var services = new ServiceCollection();
+            services.AddSingleton(tokenAcquisition);
+            using var serviceProvider = services.BuildServiceProvider();
+            BaseAuthorizationHeaderProvider provider = overrideLegacy
+                ? new InheritedLegacyAuthorizationHeaderProvider(serviceProvider)
+                : new BaseAuthorizationHeaderProvider(serviceProvider);
+
+            // Act
+            var result = await provider.CreateAuthorizationHeaderInformationAsync(new[] { "scope" },
+                new AuthorizationHeaderProviderOptions { ProtocolScheme = "mtls_pop", RequestAppToken = true });
+
+            // Assert
+            Assert.True(result.Succeeded);
+            Assert.Same(certificate, result.Result!.BindingCertificate);
+            Assert.Contains("native-token", result.Result.AuthorizationHeaderValue, StringComparison.Ordinal);
+        }
+
+        private class LegacyAuthorizationHeaderProvider : BaseAuthorizationHeaderProvider
+        {
+            public LegacyAuthorizationHeaderProvider(IServiceProvider services) : base(services)
+            {
+            }
+
+            public override Task<string> CreateAuthorizationHeaderAsync(
+                IEnumerable<string> scopes, AuthorizationHeaderProviderOptions? options = null,
+                ClaimsPrincipal? claimsPrincipal = null, CancellationToken cancellationToken = default)
+                => Task.FromResult("Custom legacy");
+        }
+
+        private class InheritedLegacyAuthorizationHeaderProvider : LegacyAuthorizationHeaderProvider
+        {
+            public InheritedLegacyAuthorizationHeaderProvider(IServiceProvider services) : base(services)
+            {
+            }
+        }
+
+        private sealed class RichAuthorizationHeaderProvider : InheritedLegacyAuthorizationHeaderProvider
+        {
+            public RichAuthorizationHeaderProvider(IServiceProvider services) : base(services)
+            {
+            }
+
+            public override Task<OperationResult<AuthorizationHeaderInformation, AuthorizationHeaderError>> CreateAuthorizationHeaderInformationAsync(
+                IEnumerable<string> scopes, AuthorizationHeaderProviderOptions? options = null,
+                ClaimsPrincipal? claimsPrincipal = null, CancellationToken cancellationToken = default)
+                => Task.FromResult(new OperationResult<AuthorizationHeaderInformation, AuthorizationHeaderError>(
+                    new AuthorizationHeaderInformation { AuthorizationHeaderValue = "Custom rich" }));
+        }
+
+        private sealed class ProviderTestHandler(string expectedHeader) : HttpMessageHandler
+        {
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            {
+                Assert.Equal(expectedHeader, request.Headers.Authorization?.ToString());
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+            }
         }
 
         // Example of extension

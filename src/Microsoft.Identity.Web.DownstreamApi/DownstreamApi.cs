@@ -795,7 +795,15 @@ namespace Microsoft.Identity.Web
                 string? authorizationHeader;
 
                 // Both rich and legacy providers must see the finalized request before request-bound headers are signed.
-                effectiveOptions.AcquireTokenOptions.SetHttpRequestMessage(httpRequestMessage);
+                var headerProviderOptions = new DownstreamApiOptions(effectiveOptions);
+                CopyMutableDictionaries(effectiveOptions, headerProviderOptions);
+                headerProviderOptions.HttpMethod = httpRequestMessage.Method.Method;
+                if (httpRequestMessage.RequestUri is { IsAbsoluteUri: true } requestUri)
+                {
+                    headerProviderOptions.BaseUrl = requestUri.GetLeftPart(UriPartial.Authority);
+                    headerProviderOptions.RelativePath = requestUri.PathAndQuery.TrimStart('/') + requestUri.Fragment;
+                }
+                headerProviderOptions.AcquireTokenOptions.SetHttpRequestMessage(httpRequestMessage);
 
                 // Rich providers describe binding in their result; custom protocols need not use the native scheme name.
                 bool isTokenBinding = string.Equals(effectiveOptions.ProtocolScheme, Constants.TokenBindingProtocolScheme, StringComparison.OrdinalIgnoreCase);
@@ -803,7 +811,7 @@ namespace Microsoft.Identity.Web
                 {
                     var authorizationHeaderResult = await authorizationHeaderProviderV2.CreateAuthorizationHeaderInformationAsync(
                         effectiveOptions.Scopes,
-                        effectiveOptions,
+                        headerProviderOptions,
                         user,
                         cancellationToken).ConfigureAwait(false);
 
@@ -825,7 +833,7 @@ namespace Microsoft.Identity.Web
                     && _authorizationHeaderProvider is IBoundAuthorizationHeaderProvider boundAuthorizationHeaderBoundProvider)
                 {
                     var authorizationHeaderResult = await boundAuthorizationHeaderBoundProvider.CreateBoundAuthorizationHeaderAsync(
-                        effectiveOptions,
+                        headerProviderOptions,
                         user,
                         cancellationToken).ConfigureAwait(false);
 
@@ -843,10 +851,12 @@ namespace Microsoft.Identity.Web
                 {
                     authorizationHeader = await _authorizationHeaderProvider.CreateAuthorizationHeaderAsync(
                         effectiveOptions.Scopes,
-                        effectiveOptions,
+                        headerProviderOptions,
                         user,
                         cancellationToken).ConfigureAwait(false);
                 }
+
+                effectiveOptions.AcquireTokenOptions.LongRunningWebApiSessionKey = headerProviderOptions.AcquireTokenOptions.LongRunningWebApiSessionKey;
 
                 if (authorizationHeader is null || authorizationHeader.Length == 0)
                 {

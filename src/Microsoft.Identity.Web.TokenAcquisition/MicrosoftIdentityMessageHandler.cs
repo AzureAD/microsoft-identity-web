@@ -458,11 +458,14 @@ namespace Microsoft.Identity.Web
                     _logger?.LogInformation(
                         "Received WWW-Authenticate challenge with claims. Attempting token refresh.");
 
+                    // Release an unread challenge body before retrying on a connection-constrained client.
+                    response.Dispose();
+
                     // Create a new options instance with the challenge claims
                     var challengeOptions = CreateOptionsWithChallengeClaims(options, challengeClaims);
 
                     // Clone the original request for retry
-                    using var retryRequest = await CloneHttpRequestMessageAsync(request).ConfigureAwait(false);
+                    using var retryRequest = await CloneHttpRequestMessageAsync(request, cancellationToken).ConfigureAwait(false);
 
                     // Attempt to get a new token with the challenge claims.
                     var retryResponse = await SendWithCertRetryAsync(retryRequest, challengeOptions, scopes, cancellationToken).ConfigureAwait(false);
@@ -479,8 +482,6 @@ namespace Microsoft.Identity.Web
                         _logger?.LogInformation("Successfully handled WWW-Authenticate challenge. Status code: {StatusCode}", retryResponse.StatusCode);
                     }
 
-                    // Dispose the original response and return the retry response
-                    response.Dispose();
                     return retryResponse;
                 }
                 else if (!string.IsNullOrEmpty(challengeClaims))
@@ -531,18 +532,31 @@ namespace Microsoft.Identity.Web
         /// <summary>
         /// Acquires the authorization header and/or binding certificate required to dispatch a request.
         /// </summary>
+        /// <param name="request">The finalized outgoing request for this acquisition attempt.</param>
         /// <param name="options">The authentication options to use.</param>
         /// <param name="scopes">The scopes for token acquisition.</param>
         /// <param name="cancellationToken">A cancellation token to cancel operation.</param>
         /// <returns>The authentication artifacts to apply to the outgoing request.</returns>
         /// <exception cref="MicrosoftIdentityAuthenticationException">Thrown when token acquisition fails.</exception>
         private async Task<AuthArtifacts> AcquireAuthArtifactsAsync(
+            HttpRequestMessage request,
             MicrosoftIdentityMessageHandlerOptions options,
             IList<string> scopes,
             CancellationToken cancellationToken)
         {
             try
             {
+                var acquisitionOptions = new MicrosoftIdentityMessageHandlerOptions(options);
+                OptionsDictionaryCloner.Copy(options.AcquireTokenOptions, acquisitionOptions.AcquireTokenOptions);
+                acquisitionOptions.HttpMethod = request.Method.Method;
+                if (request.RequestUri is { IsAbsoluteUri: true } requestUri)
+                {
+                    acquisitionOptions.BaseUrl = requestUri.GetLeftPart(UriPartial.Authority);
+                    acquisitionOptions.RelativePath = requestUri.PathAndQuery.TrimStart('/') + requestUri.Fragment;
+                }
+                acquisitionOptions.AcquireTokenOptions.SetHttpRequestMessage(request);
+                options = acquisitionOptions;
+
                 // Pure mTLS uses the credential loader below. Token-bearing protocols can supply binding
                 // metadata through the rich provider without using the native mTLS PoP scheme name.
                 bool isCertificateOnly = string.Equals(options.ProtocolScheme, Constants.MtlsProtocolScheme, StringComparison.OrdinalIgnoreCase);
@@ -699,7 +713,7 @@ namespace Microsoft.Identity.Web
                 }
 
                 var mtlsClient = _mtlsHttpClientFactory.GetHttpClient(artifacts.BindingCertificate);
-                using var mtlsRequest = await CloneHttpRequestMessageAsync(request).ConfigureAwait(false);
+                using var mtlsRequest = await CloneHttpRequestMessageAsync(request, cancellationToken).ConfigureAwait(false);
 
                 // Re-add the Authorization header that CloneHttpRequestMessageAsync intentionally
                 // skips (for retry scenarios). The mTLS clone needs the auth header we just set.
@@ -708,7 +722,7 @@ namespace Microsoft.Identity.Web
                     mtlsRequest.Headers.TryAddWithoutValidation("Authorization", request.Headers.GetValues("Authorization"));
                 }
 
-                return await mtlsClient.SendAsync(mtlsRequest, cancellationToken).ConfigureAwait(false);
+                return await mtlsClient.SendAsync(mtlsRequest, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
             }
 
             // Send the request through the normal handler pipeline.
@@ -754,7 +768,7 @@ namespace Microsoft.Identity.Web
             {
                 for (int attempt = 1; attempt <= MaxAttempts; attempt++)
                 {
-                    var artifacts = await AcquireAuthArtifactsAsync(options, scopes, cancellationToken).ConfigureAwait(false);
+                    var artifacts = await AcquireAuthArtifactsAsync(currentRequest, options, scopes, cancellationToken).ConfigureAwait(false);
 
                     var response = await SendOnceAsync(currentRequest, scopes, artifacts, cancellationToken).ConfigureAwait(false);
 
@@ -808,7 +822,7 @@ namespace Microsoft.Identity.Web
                     // original HttpRequestMessage cannot be sent twice.
                     response.Dispose();
                     clonedRequest?.Dispose();
-                    clonedRequest = await CloneHttpRequestMessageAsync(request).ConfigureAwait(false);
+                    clonedRequest = await CloneHttpRequestMessageAsync(request, cancellationToken).ConfigureAwait(false);
                     currentRequest = clonedRequest;
                 }
 
@@ -886,46 +900,62 @@ namespace Microsoft.Identity.Web
         /// Clones an HttpRequestMessage for retry scenarios.
         /// </summary>
         /// <param name="originalRequest">The original request to clone.</param>
+        /// <param name="cancellationToken">A token to cancel content buffering when supported by the target framework.</param>
         /// <returns>A cloned HttpRequestMessage.</returns>
-        private static async Task<HttpRequestMessage> CloneHttpRequestMessageAsync(HttpRequestMessage originalRequest)
+        private static async Task<HttpRequestMessage> CloneHttpRequestMessageAsync(HttpRequestMessage originalRequest, CancellationToken cancellationToken)
         {
-            var clonedRequest = new HttpRequestMessage(originalRequest.Method, originalRequest.RequestUri);
+            cancellationToken.ThrowIfCancellationRequested();
+            byte[]? contentBytes = null;
+            if (originalRequest.Content != null)
+            {
+#if NET5_0_OR_GREATER
+                contentBytes = await originalRequest.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+#else
+                contentBytes = await originalRequest.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+#endif
+            }
+
+            var clonedRequest = new HttpRequestMessage(originalRequest.Method, originalRequest.RequestUri)
+            {
+                Version = originalRequest.Version,
+#if NET5_0_OR_GREATER
+                VersionPolicy = originalRequest.VersionPolicy,
+#endif
+            };
 
             // Copy headers
             foreach (var header in originalRequest.Headers)
             {
-                // The Authorization header is set by the handler. Reserved headers are handled
-                // consistently with ExtraHeaderParameters and are not carried over to the clone.
-                if (header.Key != "Authorization" && !ReservedHeaderNames.IsReserved(header.Key))
+                // Only authentication is regenerated. Explicit caller headers are part of the request.
+                if (!header.Key.Equals("Authorization", StringComparison.OrdinalIgnoreCase))
                 {
                     clonedRequest.Headers.TryAddWithoutValidation(header.Key, header.Value);
                 }
             }
 
             // Copy content if present
-            if (originalRequest.Content != null)
+            if (contentBytes != null)
             {
-                var contentBytes = await originalRequest.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
                 clonedRequest.Content = new ByteArrayContent(contentBytes);
 
                 // Copy content headers
-                foreach (var header in originalRequest.Content.Headers)
+                foreach (var header in originalRequest.Content!.Headers)
                 {
                     clonedRequest.Content.Headers.TryAddWithoutValidation(header.Key, header.Value);
                 }
             }
 
-            // Copy properties/options (excluding authentication options which will be set separately)
-            // Note: We don't copy options to avoid complications with typed keys.
-            // Most HttpClient scenarios don't rely on copying all options to retry requests.
-#if !NET5_0_OR_GREATER
+            // Option identity is its string key; copying the boxed value preserves typed lookups.
+#if NET5_0_OR_GREATER
+            foreach (var option in originalRequest.Options)
+            {
+                clonedRequest.Options.Set(new HttpRequestOptionsKey<object?>(option.Key), option.Value);
+            }
+#else
             foreach (var property in originalRequest.Properties)
             {
-                // Skip our authentication options as they will be set separately
-                if (!property.Key.Equals("Microsoft.Identity.AuthenticationOptions", StringComparison.Ordinal))
-                {
-                    clonedRequest.Properties[property.Key] = property.Value;
-                }
+                clonedRequest.Properties[property.Key] = property.Value;
             }
 #endif
 
