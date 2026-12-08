@@ -145,25 +145,26 @@ namespace Microsoft.Identity.Web.Internal
                     _ => throw new SecurityTokenValidationException(IDWebErrorMessage.TokenIsNotJwtToken),
                 };
 
-                validationParams.AudienceValidator = null;
+                TokenValidationParameters clonedParams = validationParams.Clone();
+                clonedParams.AudienceValidator = null;
 
                 // Case of a default App ID URI (the developer did not provide explicit valid audience(s))
-                if (string.IsNullOrEmpty(validationParams.ValidAudience) &&
-                    validationParams.ValidAudiences == null)
+                if (string.IsNullOrEmpty(clonedParams.ValidAudience) &&
+                    clonedParams.ValidAudiences == null)
                 {
                     // handle v2.0 access token or Azure AD B2C tokens (even if v1.0)
                     if (isB2C || claims.Any(c => c.Type == Constants.Version && c.Value == Constants.V2))
                     {
-                        validationParams.ValidAudience = $"{clientId}";
+                        clonedParams.ValidAudience = $"{clientId}";
                     }
                     // handle v1.0 access token
                     else if (claims.Any(c => c.Type == Constants.Version && c.Value == Constants.V1))
                     {
-                        validationParams.ValidAudience = $"api://{clientId}";
+                        clonedParams.ValidAudience = $"api://{clientId}";
                     }
                 }
 
-                Validators.ValidateAudience(audiences, securityToken, validationParams);
+                Validators.ValidateAudience(audiences, securityToken, clonedParams);
                 return true;
             };
         }

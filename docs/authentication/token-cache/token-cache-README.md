@@ -448,6 +448,14 @@ builder.Services.Configure<MsalDistributedTokenCacheAdapterOptions>(options =>
 });
 ```
 
+When `Encrypt` is enabled, plaintext, tampered entries, and entries encrypted
+with unavailable Data Protection keys are rejected with a `CryptographicException`;
+they are not retried as plaintext. Before enabling encryption on an existing
+cache, clear its token entries or switch to a new cache namespace. Coordinate
+the change across all instances; affected users may need to sign in again.
+Preserve the Data Protection key ring so that existing encrypted entries remain
+readable after restarts and deployments.
+
 #### Distributed Systems (Multiple Servers)
 
 **⚠️ Critical:** Distributed systems **do not** share encryption keys by default. You must configure key sharing:

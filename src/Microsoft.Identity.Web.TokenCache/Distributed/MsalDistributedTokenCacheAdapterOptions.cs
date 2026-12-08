@@ -47,6 +47,11 @@ namespace Microsoft.Identity.Web.TokenCacheProviders.Distributed
         /// <summary>
         /// Should the token cache be encrypted.
         /// </summary>
+        /// <remarks>
+        /// Encrypted cache reads reject plaintext or entries that cannot be decrypted.
+        /// Clear existing plaintext entries or use a new cache namespace when enabling encryption,
+        /// and share and persist Data Protection keys across application instances.
+        /// </remarks>
         /// The default is <c>false.</c>
         public bool Encrypt { get; set; }
 

@@ -4,8 +4,11 @@
 using System;
 using System.Collections;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -108,6 +111,45 @@ namespace Microsoft.Identity.Web.Test
                 .GetProperty("Value")!
                 .GetValue(firstEntry);
             return (firstEntryValue as byte[])!;
+        }
+
+        [Theory]
+        [InlineData("plaintext")]
+        [InlineData("corrupted")]
+        [InlineData("unavailable-key")]
+        public async Task EncryptedCache_RejectsUnprotectedOrCorruptedBytes(string entryKind)
+        {
+            // Arrange
+            BuildTheRequiredServices(isEncrypted: true);
+            var provider = _provider!;
+            var adapter = provider.GetRequiredService<IMsalTokenCacheProvider>();
+            var tokenCache = new TestTokenCache();
+            adapter.Initialize(tokenCache);
+            byte[] plaintext = System.Text.Encoding.UTF8.GetBytes("{\"AccessToken\":{}}");
+            tokenCache.cache = plaintext;
+            await tokenCache._afterAccess(InstantiateTokenCacheNotificationArgs(tokenCache));
+
+            var distributedCache = provider.GetRequiredService<IDistributedCache>();
+            byte[] bytes = plaintext;
+            if (entryKind == "corrupted")
+            {
+                bytes = (await distributedCache.GetAsync("key"))!;
+                bytes[bytes.Length - 1] ^= 1;
+            }
+            else if (entryKind == "unavailable-key")
+            {
+                bytes = new EphemeralDataProtectionProvider().CreateProtector("MSAL.Cache").Protect(plaintext);
+            }
+
+            await distributedCache.SetAsync("key", bytes);
+            var reader = ActivatorUtilities.CreateInstance<TestMsalDistributedTokenCacheAdapter>(provider);
+            var reloaded = new TestTokenCache();
+            await reader.InitializeAsync(reloaded);
+
+            // Act & Assert
+            await Assert.ThrowsAnyAsync<CryptographicException>(
+                () => reloaded._beforeAccess(InstantiateTokenCacheNotificationArgs(reloaded)));
+            Assert.Null(reloaded.cache);
         }
 
         private void BuildTheRequiredServices(bool isEncrypted)
