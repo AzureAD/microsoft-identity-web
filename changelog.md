@@ -4,7 +4,7 @@
 - Add `IAuthenticationRetryPolicy` and `AuthenticationRetryContext` so applications can customize retry decisions for token acquisition and mTLS requests, including service-specific certificate failures. See [#4129](https://github.com/AzureAD/microsoft-identity-web/pull/4129).
 
 ### Bug fixes
-- Improve on-behalf-of (OBO) token cache handling. Long-running sessions created before upgrading must be reinitialized. See [OBO cache upgrade guidance](docs/authentication/token-cache/token-cache-README.md#obo-cache-upgrade-guidance).
+- Improve on-behalf-of (OBO) access-token cache handling using MSAL body parameters and hashed assertion cache keys, without opting into assertion-based refresh-token partitioning. Existing long-running sessions can continue using their refresh tokens. See [OBO cache upgrade guidance](docs/authentication/token-cache/token-cache-README.md#obo-cache-upgrade-guidance).
 
 ## 4.17.0
 

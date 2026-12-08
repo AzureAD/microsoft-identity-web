@@ -627,7 +627,7 @@ namespace Microsoft.Identity.Web.Test
         [InlineData(true, false)]
         [InlineData(false, true)]
         [InlineData(true, true)]
-        public async Task CompositeObo_EffectiveAssertionsPartitionCachedTokens(bool changePrimaryAssertion, bool overridePartitionKey)
+        public async Task CompositeObo_EffectiveAssertionsPartitionCachedTokens(bool changePrimaryAssertion, bool addLegacyPartitionKey)
         {
             // Arrange
             var test = CreateCompositeOboTest();
@@ -637,7 +637,7 @@ namespace Microsoft.Identity.Web.Test
                 changePrimaryAssertion ? "subject-b" : "subject-a",
                 changePrimaryAssertion ? "actor-a" : "actor-b");
             string component = changePrimaryAssertion ? "idweb_obo_assertion_v2" : "idweb_obo_sub_assertion_v2";
-            if (overridePartitionKey)
+            if (addLegacyPartitionKey)
             {
                 optionsA.ExtraQueryParameters![component] = "fixed-partition";
                 optionsB.ExtraQueryParameters![component] = "fixed-partition";
@@ -671,7 +671,7 @@ namespace Microsoft.Identity.Web.Test
             Assert.Equal(TokenSource.Cache, cachedA.AuthenticationResultMetadata.TokenSource);
             Assert.Equal(TokenSource.Cache, cachedB.AuthenticationResultMetadata.TokenSource);
             Assert.Equal("actor-a", optionsA.ExtraQueryParameters!["sub_assertion"]);
-            if (overridePartitionKey)
+            if (addLegacyPartitionKey)
             {
                 Assert.Equal("fixed-partition", optionsA.ExtraQueryParameters[component]);
                 Assert.Equal("fixed-partition", optionsB.ExtraQueryParameters![component]);
@@ -825,12 +825,11 @@ namespace Microsoft.Identity.Web.Test
         [Theory]
         [InlineData(false)]
         [InlineData(true)]
-        public async Task CompositeObo_LongRunningSessionsPartitionAccessAndRefreshTokens(bool changePrimaryAssertion)
+        public async Task CompositeObo_LongRunningSessionsPartitionAccessTokensButShareSessionRefreshToken(bool changePrimaryAssertion)
         {
             // Arrange
             var test = CreateCompositeOboTest();
             const string scope = "https://graph.microsoft.com/.default";
-            const string otherScope = "https://other-resource.example/.default";
             string sessionKey = Guid.NewGuid().ToString();
             var optionsA = CreateCompositeOboOptions("subject", "actor-a");
             var optionsB = CreateCompositeOboOptions(
@@ -838,47 +837,38 @@ namespace Microsoft.Identity.Web.Test
                 changePrimaryAssertion ? "actor-a" : "actor-b");
             optionsA.LongRunningWebApiSessionKey = sessionKey;
             optionsB.LongRunningWebApiSessionKey = sessionKey;
-            Task<AuthenticationResult> AcquireAsync(TokenAcquisitionOptions options, ClaimsPrincipal? user, string requestedScope = scope) =>
-                test.Acquisition.GetAuthenticationResultForUserAsync(new[] { requestedScope },
+            Task<AuthenticationResult> AcquireAsync(TokenAcquisitionOptions options, ClaimsPrincipal? user) =>
+                test.Acquisition.GetAuthenticationResultForUserAsync(new[] { scope },
                     user: user, tokenAcquisitionOptions: options);
-            foreach (var request in new[] { (Options: optionsA, Token: "token-a", Refresh: "refresh-a"), (Options: optionsB, Token: "token-b", Refresh: "refresh-b") })
+            var initialHandler = MockHttpCreator.CreateLrOboTokenHandler(scope, "token-a", "session-refresh");
+            initialHandler.ExpectedPostData = optionsA.ExtraQueryParameters!;
+            test.Http.AddMockHandler(initialHandler);
+            await AcquireAsync(optionsA, test.User);
+            var refreshHandler = MockHttpCreator.CreateLrOboTokenHandler(scope, "token-b");
+            refreshHandler.ExpectedPostData = new Dictionary<string, string>
             {
-                var handler = MockHttpCreator.CreateLrOboTokenHandler(scope, request.Token, request.Refresh);
-                handler.ExpectedPostData = request.Options.ExtraQueryParameters!;
-                test.Http.AddMockHandler(handler);
-                await AcquireAsync(request.Options, test.User);
-            }
+                ["grant_type"] = "refresh_token",
+                ["refresh_token"] = "session-refresh",
+                ["assertion"] = optionsB.ExtraQueryParameters!["assertion"],
+                ["sub_assertion"] = optionsB.ExtraQueryParameters!["sub_assertion"],
+            };
+            test.Http.AddMockHandler(refreshHandler);
 
             // Act
             var cachedA = await AcquireAsync(optionsA, null);
+            var refreshedB = await AcquireAsync(optionsB, null);
             var cachedB = await AcquireAsync(optionsB, null);
-            var missingPartition = await Assert.ThrowsAsync<MsalClientException>(() =>
-                AcquireAsync(new TokenAcquisitionOptions { LongRunningWebApiSessionKey = sessionKey }, null));
-            var otherActor = CreateCompositeOboOptions("subject", "actor-c");
-            otherActor.LongRunningWebApiSessionKey = sessionKey;
-            var missingActor = await Assert.ThrowsAsync<MsalClientException>(() => AcquireAsync(otherActor, null));
-            foreach (var request in new[] { (Options: optionsA, Refresh: "refresh-a"), (Options: optionsB, Refresh: "refresh-b") })
-            {
-                var handler = MockHttpCreator.CreateLrOboTokenHandler(otherScope, "renewed-" + request.Refresh);
-                handler.ExpectedPostData = new Dictionary<string, string>
-                {
-                    ["grant_type"] = "refresh_token",
-                    ["refresh_token"] = request.Refresh,
-                    ["assertion"] = request.Options.ExtraQueryParameters!["assertion"],
-                    ["sub_assertion"] = request.Options.ExtraQueryParameters!["sub_assertion"],
-                };
-                test.Http.AddMockHandler(handler);
-                var refreshed = await AcquireAsync(request.Options, null, otherScope);
-                Assert.Equal("renewed-" + request.Refresh, refreshed.AccessToken);
-            }
+            var cachedAAfterRefresh = await AcquireAsync(optionsA, null);
 
             // Assert
             Assert.Equal("token-a", cachedA.AccessToken);
+            Assert.Equal("token-b", refreshedB.AccessToken);
             Assert.Equal("token-b", cachedB.AccessToken);
+            Assert.Equal(cachedA.AccessToken, cachedAAfterRefresh.AccessToken);
+            Assert.Equal(TokenSource.IdentityProvider, refreshedB.AuthenticationResultMetadata.TokenSource);
             Assert.Equal(TokenSource.Cache, cachedA.AuthenticationResultMetadata.TokenSource);
             Assert.Equal(TokenSource.Cache, cachedB.AuthenticationResultMetadata.TokenSource);
-            Assert.Equal("obo_cache_key_not_in_cache_error", missingPartition.ErrorCode);
-            Assert.Equal("obo_cache_key_not_in_cache_error", missingActor.ErrorCode);
+            Assert.Equal(TokenSource.Cache, cachedAAfterRefresh.AuthenticationResultMetadata.TokenSource);
             test.Http.Dispose();
         }
 
@@ -931,7 +921,7 @@ namespace Microsoft.Identity.Web.Test
         [Theory]
         [InlineData(false)]
         [InlineData(true)]
-        public async Task LongRunningObo_LegacyUnpartitionedSessionsRequireReinitialization(bool requestOtherScope)
+        public async Task LongRunningObo_LegacyUnpartitionedSessionsResumeUsingRefreshToken(bool requestOtherScope)
         {
             // Arrange
             var test = CreateCompositeOboTest();
@@ -946,24 +936,130 @@ namespace Microsoft.Identity.Web.Test
                 .InitiateLongRunningProcessInWebApi(new[] { scope }, subject, ref sessionKey)
                 .ExecuteAsync();
             var options = new TokenAcquisitionOptions { LongRunningWebApiSessionKey = sessionKey };
+            string requestedScope = requestOtherScope ? otherScope : scope;
+            var refreshHandler = MockHttpCreator.CreateLrOboTokenHandler(requestedScope, "refreshed-token");
+            refreshHandler.ExpectedPostData = new Dictionary<string, string>
+            {
+                ["grant_type"] = "refresh_token",
+                ["refresh_token"] = "legacy-refresh",
+            };
+            test.Http.AddMockHandler(refreshHandler);
 
             // Act
-            var error = await Assert.ThrowsAsync<MsalClientException>(() =>
-                test.Acquisition.GetAuthenticationResultForUserAsync(
-                    new[] { requestOtherScope ? otherScope : scope }, tokenAcquisitionOptions: options));
-            test.Http.AddMockHandler(MockHttpCreator.CreateLrOboTokenHandler(scope, "reinitialized-token"));
-            var reinitialized = await test.Acquisition.GetAuthenticationResultForUserAsync(
-                new[] { scope }, user: test.User, tokenAcquisitionOptions: options);
+            var refreshed = await test.Acquisition.GetAuthenticationResultForUserAsync(
+                new[] { requestedScope }, tokenAcquisitionOptions: options);
             var resumed = await test.Acquisition.GetAuthenticationResultForUserAsync(
-                new[] { scope }, tokenAcquisitionOptions: options);
+                new[] { requestedScope }, tokenAcquisitionOptions: options);
 
             // Assert
-            Assert.Equal("obo_cache_key_not_in_cache_error", error.ErrorCode);
-            Assert.Equal("reinitialized-token", reinitialized.AccessToken);
-            Assert.Equal(TokenSource.IdentityProvider, reinitialized.AuthenticationResultMetadata.TokenSource);
-            Assert.Equal(reinitialized.AccessToken, resumed.AccessToken);
+            Assert.Equal("refreshed-token", refreshed.AccessToken);
+            Assert.Equal(TokenSource.IdentityProvider, refreshed.AuthenticationResultMetadata.TokenSource);
+            Assert.Equal(refreshed.AccessToken, resumed.AccessToken);
             Assert.Equal(TokenSource.Cache, resumed.AuthenticationResultMetadata.TokenSource);
             test.Http.Dispose();
+        }
+
+        [Theory]
+        [InlineData(false, true, false)]
+        [InlineData(true, true, false)]
+        [InlineData(true, false, false)]
+        [InlineData(false, true, true)]
+        [InlineData(true, true, true)]
+        [InlineData(true, false, true)]
+        public async Task CompositeObo_AssertionsAreSentInBodyAndHashedOnlyInAccessTokenCache(bool includeSubject, bool includeActor, bool longRunning)
+        {
+            // Arrange
+            var test = CreateCompositeOboTest(options => options.ExtraQueryParameters = null);
+            using var http = test.Http;
+            const string scope = "https://graph.microsoft.com/.default";
+            const string actor = "actor+token&parameter=value";
+            const string subject = "subject+token&parameter=value";
+            var options = new TokenAcquisitionOptions
+            {
+                ExtraQueryParameters = new Dictionary<string, string>(),
+                LongRunningWebApiSessionKey = longRunning ? Guid.NewGuid().ToString() : null,
+            };
+            if (includeSubject)
+            {
+                options.ExtraQueryParameters["assertion"] = subject;
+            }
+            if (includeActor)
+            {
+                options.ExtraQueryParameters["sub_assertion"] = actor;
+            }
+            var handler = MockHttpCreator.CreateLrOboTokenHandler(scope, "composite-token", "session-refresh");
+            handler.ExpectedPostData = new Dictionary<string, string>
+            {
+                ["assertion"] = includeSubject ? subject : (string)((ClaimsIdentity)test.User.Identity!).BootstrapContext!,
+            };
+            if (includeActor)
+            {
+                handler.ExpectedPostData["sub_assertion"] = actor;
+            }
+            http.AddMockHandler(handler);
+
+            // Act
+            var result = await test.Acquisition.GetAuthenticationResultForUserAsync(
+                new[] { scope }, user: test.User, tokenAcquisitionOptions: options);
+            var cached = await test.Acquisition.GetAuthenticationResultForUserAsync(
+                new[] { scope }, user: longRunning ? null : test.User, tokenAcquisitionOptions: options);
+            var application = await ((IConfidentialClientApplicationProvider)test.Acquisition)
+                .GetConfidentialClientApplicationAsync();
+            using var cache = System.Text.Json.JsonDocument.Parse(application.UserTokenCache.SerializeMsalV3());
+
+            // Assert
+            Assert.Equal(result.AccessToken, cached.AccessToken);
+            Assert.Equal(TokenSource.Cache, cached.AuthenticationResultMetadata.TokenSource);
+            Assert.DoesNotContain("assertion", handler.ActualRequestMessage.RequestUri!.Query, StringComparison.OrdinalIgnoreCase);
+            var accessToken = Assert.Single(cache.RootElement.GetProperty("AccessToken").EnumerateObject()).Value;
+            var extensions = accessToken.GetProperty("ext");
+            using var sha256 = System.Security.Cryptography.SHA256.Create();
+            string Hash(string value) => Convert.ToBase64String(sha256.ComputeHash(System.Text.Encoding.UTF8.GetBytes(value)));
+            Assert.Equal(includeActor ? Hash(actor) : "none", extensions.GetProperty("sub_assertion").GetString());
+            Assert.Equal(includeSubject ? Hash(subject) : "none", extensions.GetProperty("assertion").GetString());
+            var refreshTokens = cache.RootElement.GetProperty("RefreshToken").EnumerateObject().ToList();
+            if (longRunning)
+            {
+                var refreshToken = Assert.Single(refreshTokens).Value;
+                Assert.False(refreshToken.TryGetProperty("ext", out var refreshExtensions)
+                    && (refreshExtensions.TryGetProperty("assertion", out _) || refreshExtensions.TryGetProperty("sub_assertion", out _)));
+            }
+            else
+            {
+                Assert.Empty(refreshTokens);
+            }
+            if (includeActor)
+            {
+                Assert.Equal(actor, options.ExtraQueryParameters["sub_assertion"]);
+            }
+            else
+            {
+                Assert.DoesNotContain("sub_assertion", handler.ActualRequestPostData.Keys);
+            }
+        }
+
+        [Theory]
+        [InlineData("assertion", null)]
+        [InlineData("assertion", "")]
+        [InlineData("assertion", " ")]
+        [InlineData("sub_assertion", null)]
+        [InlineData("sub_assertion", "")]
+        [InlineData("sub_assertion", " ")]
+        public async Task CompositeObo_BlankAssertionsAreRejected(string parameter, string? value)
+        {
+            // Arrange
+            var test = CreateCompositeOboTest();
+            using var http = test.Http;
+            var options = CreateCompositeOboOptions("subject", "actor");
+            options.ExtraQueryParameters![parameter] = value!;
+
+            // Act
+            var error = await Assert.ThrowsAsync<ArgumentException>(() =>
+                test.Acquisition.GetAuthenticationResultForUserAsync(
+                    new[] { "https://graph.microsoft.com/.default" }, user: test.User, tokenAcquisitionOptions: options));
+
+            // Assert
+            Assert.Equal(parameter, error.ParamName);
         }
 
         private (ITokenAcquisition Acquisition, MockHttpClientFactory Http, ClaimsPrincipal User) CreateCompositeOboTest(

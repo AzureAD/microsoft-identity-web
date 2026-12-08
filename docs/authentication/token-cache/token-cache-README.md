@@ -360,13 +360,15 @@ app.UseAuthorization();
 
 ### OBO Cache Upgrade Guidance
 
-Starting with 4.18.0, on-behalf-of (OBO) token cache handling has been updated. Existing long-running sessions require reinitialization after upgrading.
+Starting with 4.18.0, on-behalf-of (OBO) access tokens are partitioned by the effective `assertion` and `sub_assertion` values supplied in `ExtraQueryParameters`. Microsoft.Identity.Web sends these values as body parameters through MSAL and uses their SHA-256 hashes in the access-token cache, rather than storing the raw assertions in cache metadata. Either parameter can be supplied independently; an omitted `assertion` uses the incoming token as usual.
+
+These assertion partitions do not opt into refresh-token partitioning. Long-running OBO continues to use MSAL's session-key-based refresh-token lookup, and Microsoft Entra ID evaluates refresh-token redemption. Existing agent-specific partitioning is unchanged.
 
 For long-running OBO sessions:
 
-- Reinitialize sessions created before upgrading by making a token acquisition call with a validated incoming user token and the session's `LongRunningWebApiSessionKey`. This applies to both ordinary and composite OBO sessions.
-- When resuming an ordinary, non-agent OBO session, `slice` and `dc` routing hints can be omitted or changed. Other extra query parameters that participate in the cache key must still match.
-- For composite OBO sessions, also provide the same `assertion` and `sub_assertion` values in `ExtraQueryParameters` on subsequent calls, including calls that resume without an incoming user token.
+- Access tokens cached before upgrading are not reused. A session with a usable refresh token can continue through refresh-token redemption without reinitialization.
+- When resuming an ordinary, non-agent OBO session, `slice` and `dc` routing hints can be omitted or changed. Other extra query parameters that participate in the access-token cache key must still match to get an access-token cache hit.
+- For composite OBO sessions, provide the same assertion values in `ExtraQueryParameters` to reuse a cached access token. Different or omitted values cause an access-token cache miss, not a separate refresh-token session.
 - If a session has no matching cached state, token acquisition throws `MsalClientException` with error code `obo_cache_key_not_in_cache_error`. Reinitialize using a validated incoming user token and the original request parameters.
 
 Ordinary OBO requests that do not use long-running sessions automatically repopulate their token cache on the first request after upgrading. Subsequent requests continue to use cached tokens.

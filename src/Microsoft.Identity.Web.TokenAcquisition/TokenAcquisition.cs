@@ -1979,33 +1979,41 @@ namespace Microsoft.Identity.Web
                         const string assertionConstant = "assertion";
                         const string subAssertionConstant = "sub_assertion";
 
-                        // Special case when the OBO inbound token is composite (for instance PFT)
-                        if (dict.ContainsKey(assertionConstant) && dict.ContainsKey(subAssertionConstant))
+                        // Composite OBO may supply either or both assertions separately from the inbound token.
+                        if (dict.ContainsKey(assertionConstant) || dict.ContainsKey(subAssertionConstant))
                         {
-                            string assertion = dict[assertionConstant].value;
-                            string subAssertion = dict[subAssertionConstant].value;
-
-                            // Check assertion and sub_assertion passed from merging extra query parameters to ensure they do not contain unsupported character(s).
-                            CheckAssertionsForInjectionAttempt(assertion, subAssertion);
-
+                            var bodyParameters = new Dictionary<string, string>();
                             using (var sha256 = SHA256.Create())
                             {
-                                assertionCachePartition = Convert.ToBase64String(sha256.ComputeHash(Encoding.UTF8.GetBytes(assertion)));
-                                subAssertionCachePartition = Convert.ToBase64String(sha256.ComputeHash(Encoding.UTF8.GetBytes(subAssertion)));
+                                foreach (string parameter in new[] { assertionConstant, subAssertionConstant })
+                                {
+                                    if (dict.TryGetValue(parameter, out var assertionParameter))
+                                    {
+                                        // MSAL ignores blank body values; reject them rather than keying a different assertion.
+                                        if (string.IsNullOrWhiteSpace(assertionParameter.value))
+                                        {
+                                            throw new ArgumentException(
+                                                parameter == assertionConstant ? IDWebErrorMessage.InvalidAssertion : IDWebErrorMessage.InvalidSubAssertion,
+                                                parameter);
+                                        }
+
+                                        bodyParameters.Add(parameter, assertionParameter.value);
+                                        string hash = Convert.ToBase64String(sha256.ComputeHash(Encoding.UTF8.GetBytes(assertionParameter.value)));
+                                        if (parameter == assertionConstant)
+                                        {
+                                            assertionCachePartition = hash;
+                                        }
+                                        else
+                                        {
+                                            subAssertionCachePartition = hash;
+                                        }
+
+                                        dict.Remove(parameter);
+                                    }
+                                }
                             }
 
-                            builder.OnBeforeTokenRequest((data) =>
-                            {
-                                // Replace the assertion and adds sub_assertion with the values from the extra query parameters
-                                data.BodyParameters[assertionConstant] = assertion;
-                                data.BodyParameters.Add(subAssertionConstant, subAssertion);
-                                return Task.CompletedTask;
-                            });
-
-                            // Remove the assertion and sub_assertion from the extra query parameters
-                            // as they are already handled as body parameters.
-                            dict.Remove(assertionConstant);
-                            dict.Remove(subAssertionConstant);
+                            builder.WithExtraBodyParameters(bodyParameters);
                         }
                         else if (!string.IsNullOrEmpty(tokenAcquisitionOptions.LongRunningWebApiSessionKey)
                             && mergedOptions.AgentContext == null)
@@ -2044,9 +2052,10 @@ namespace Microsoft.Identity.Web
                     }
                 }
 
-                // Apply reserved components last, including for ordinary requests, to exclude legacy entries and caller overrides.
-                builder.WithCachePartitionKey("idweb_obo_assertion_v2", assertionCachePartition, partitionRefreshToken: true);
-                builder.WithCachePartitionKey("idweb_obo_sub_assertion_v2", subAssertionCachePartition, partitionRefreshToken: true);
+                // Override MSAL's body-parameter cache values with hashes, without changing the body or opting into RT partitioning.
+                // Include ordinary requests to exclude legacy composite access tokens stored without assertion partitions.
+                builder.WithCachePartitionKey("assertion", assertionCachePartition);
+                builder.WithCachePartitionKey("sub_assertion", subAssertionCachePartition);
 
                 if (mergedOptions.AgentContext is { } agentContext)
                 {
@@ -2058,27 +2067,6 @@ namespace Microsoft.Identity.Web
             }
 
             return null;
-        }
-
-        /// <summary>
-        /// Checks assertion and sub_assertion passed from merging extra query parameters to ensure they do not contain unsupported characters.
-        /// </summary>
-        /// <param name="assertion">The assertion.</param>
-        /// <param name="subAssertion">The sub_assertion.</param>
-        private static void CheckAssertionsForInjectionAttempt(string assertion, string subAssertion)
-        {
-            if (string.IsNullOrEmpty(assertion) || string.IsNullOrEmpty(subAssertion))
-            {
-#if NETSTANDARD2_0 || NET462 || NET472
-                if (string.IsNullOrEmpty(assertion) && assertion.Contains('&')) throw new ArgumentException(IDWebErrorMessage.InvalidAssertion, nameof(assertion));
-                if (string.IsNullOrEmpty(subAssertion) && subAssertion.Contains('&')) throw new ArgumentException(IDWebErrorMessage.InvalidSubAssertion, nameof(subAssertion));
-#else
-                if (string.IsNullOrEmpty(assertion) && assertion.Contains('&', StringComparison.InvariantCultureIgnoreCase))
-                    throw new ArgumentException(IDWebErrorMessage.InvalidAssertion, nameof(assertion));
-                if (!string.IsNullOrEmpty(subAssertion) && subAssertion.Contains('&', StringComparison.InvariantCultureIgnoreCase))
-                    throw new ArgumentException(IDWebErrorMessage.InvalidSubAssertion, nameof(subAssertion));
-#endif
-            }
         }
 
         private static string? GetActualToken(SecurityToken? validatedToken)
