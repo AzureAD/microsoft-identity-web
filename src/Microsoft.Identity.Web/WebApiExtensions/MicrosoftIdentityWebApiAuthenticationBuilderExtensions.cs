@@ -140,6 +140,7 @@ namespace Microsoft.Identity.Web
             bool subscribeToJwtBearerMiddlewareDiagnosticsEvents)
         {
             builder.AddJwtBearer(jwtBearerScheme, configureJwtBearerOptions);
+            AddMicrosoftIdentityJwtBearerHandler(builder.Services, jwtBearerScheme);
             builder.Services.AddSingleton<IMergedOptionsStore, MergedOptionsStore>();
 
             builder.Services.AddHttpContextAccessor();
@@ -258,6 +259,13 @@ namespace Microsoft.Identity.Web
 
                 await tokenValidatedHandler(context).ConfigureAwait(false);
             };
+        }
+
+        private static void AddMicrosoftIdentityJwtBearerHandler(IServiceCollection services, string scheme)
+        {
+            services.TryAddTransient<MicrosoftIdentityJwtBearerHandler>();
+            services.Configure<AuthenticationOptions>(options =>
+                options.SchemeMap[scheme].HandlerType = typeof(MicrosoftIdentityJwtBearerHandler));
         }
 
         private static bool HasImplementationType(IServiceCollection services, Type implementationType)
