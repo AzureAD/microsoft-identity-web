@@ -1,0 +1,188 @@
+// Copyright (c) Microsoft Corporation. All rights reserved.
+// Licensed under the MIT License.
+
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+using Xunit;
+
+namespace Microsoft.Identity.Web.NativeAOT.Tests;
+
+public unsafe sealed class NativeEntrypointTests
+{
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("[]", null)]
+    [InlineData("{", null)]
+    [InlineData("{}", null)]
+    [InlineData("""{"AzureAd":{"ClientId":"no-credentials"}}""", null)]
+    [InlineData("""{"AzureAd":{"ManagedIdentity":{}}}""", "Missing")]
+    [InlineData("""{"AzureAd":{"ManagedIdentity":{}}}""", "")]
+    [InlineData("""{"AzureAd":{"ManagedIdentity":{}},"TokenCache":{"Memory":{"SizeLimit":-1}}}""", null)]
+    [InlineData("""{"AzureAd":{"ManagedIdentity":{}},"TokenCache":{"Memory":{"CompactionPercentage":1.1}}}""", null)]
+    [InlineData("""{"AzureAd":{"ManagedIdentity":{}},"TokenCache":{"Memory":{"TrackStatistics":"invalid"}}}""", null)]
+    [InlineData("""{"AzureAd":{"ManagedIdentity":{}},"TokenCache":{"Memory":{"ExpirationScanFrequency":"invalid"}}}""", null)]
+    public void ConfigurationErrorsReturnOwnedRedactedResults(string? json, string? section)
+    {
+        // Arrange
+        byte[]? configuration = json is null ? null : Encoding.UTF8.GetBytes(json + "\0");
+        byte[]? name = section is null ? null : Encoding.UTF8.GetBytes(section + "\0");
+        delegate* unmanaged<byte*, byte*, NativeControlResult*> configure = &Entrypoint.IdWebConfigure;
+        delegate* unmanaged<NativeControlResult*, void> free = &Entrypoint.IdWebFreeControlResult;
+
+        // Act
+        fixed (byte* configurationPointer = configuration)
+        fixed (byte* sectionPointer = name)
+        {
+            NativeControlResult* result = configure(configurationPointer, sectionPointer);
+            try
+            {
+                // Assert
+                Assert.Equal(100, result->ErrorCode);
+                Assert.Equal("Invalid or unsupported application configuration.", Marshal.PtrToStringUTF8((IntPtr)result->ErrorDescription));
+                Assert.True(result->ErrorDescription == (byte*)(result + 1));
+            }
+            finally
+            {
+                free(result);
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(1024 * 1024 + 1, 0)]
+    [InlineData(0, 1025)]
+    public void ConfigurationAcceptsStringsBeyondPreviousSizeLimits(int paddingLength, int sectionLength)
+    {
+        // Arrange
+        delegate* unmanaged<byte*, byte*, NativeControlResult*> configure = &Entrypoint.IdWebConfigure;
+        string section = sectionLength == 0 ? "AzureAd" : new string('s', sectionLength);
+        byte[] configuration = Encoding.UTF8.GetBytes(
+            "{\"" + section + "\":{\"ManagedIdentity\":{}},\"Padding\":\"" + new string('x', paddingLength) + "\"}\0");
+        byte[]? name = sectionLength == 0 ? null : Encoding.UTF8.GetBytes(section + "\0");
+
+        // Act and assert
+        fixed (byte* configurationPointer = configuration)
+        fixed (byte* sectionPointer = name)
+        {
+            AssertControl(configure(configurationPointer, sectionPointer), 0);
+        }
+    }
+
+    [Fact]
+    public void ConfigurationUsesRuntimeUtf8ReplacementBehavior()
+    {
+        // Arrange
+        delegate* unmanaged<byte*, byte*, NativeControlResult*> configure = &Entrypoint.IdWebConfigure;
+        byte[] configuration = Encoding.UTF8.GetBytes("""{"AzureAd":{"ManagedIdentity":{}},"Label":"x"}""" + "\0");
+        configuration[Array.IndexOf(configuration, (byte)'x')] = 0xFF;
+
+        // Act and assert
+        fixed (byte* pointer = configuration)
+        {
+            AssertControl(configure(pointer, null), 0);
+        }
+    }
+
+    [Fact]
+    public void CallbackOwnsRecursiveMessagesAfterUnassignmentAndReentrantControlsFail()
+    {
+        // Arrange
+        delegate* unmanaged<delegate* unmanaged<NativeLogMessageCallbackContext*, void*, void>, void*, NativeControlResult*> assign =
+            &Entrypoint.IdWebAssignLogMessageCallback;
+        delegate* unmanaged<NativeControlResult*> unassign = &Entrypoint.IdWebUnassignLogMessageCallback;
+        delegate* unmanaged<NativeControlResult*, void> free = &Entrypoint.IdWebFreeControlResult;
+        delegate* unmanaged<NativeLogMessageCallbackContext*, void> freeLog = &Entrypoint.IdWebFreeLogMessageCallbackContext;
+        var state = new CallbackState();
+        GCHandle handle = GCHandle.Alloc(state);
+        try
+        {
+            AssertControl(unassign(), 0);
+            AssertControl(assign(null, null), 200);
+            AssertControl(assign(&Callback, (void*)GCHandle.ToIntPtr(handle)), 0);
+            AssertControl(assign(&Callback, null), 200);
+            byte[] configuration = Encoding.UTF8.GetBytes("""{"AzureAd":{"ManagedIdentity":{}}}""" + "\0");
+            delegate* unmanaged<byte*, byte*, NativeControlResult*> configure = &Entrypoint.IdWebConfigure;
+
+            // Act
+            fixed (byte* pointer = configuration)
+            {
+                AssertControl(configure(pointer, null), 0);
+                AssertControl(unassign(), 0);
+                AssertControl(unassign(), 0);
+                AssertControl(configure(pointer, null), 0);
+            }
+
+            // Assert
+            Assert.Equal(2, state.Messages.Count);
+            NativeLogMessageCallbackContext* message = (NativeLogMessageCallbackContext*)state.Messages[0];
+            Assert.Equal("Configuration succeeded.", Marshal.PtrToStringUTF8((IntPtr)message->Message));
+            Assert.Equal((int)NativeLogLevel.Information, message->Level);
+            NativeLogMessageCallbackContext* nestedMessage = (NativeLogMessageCallbackContext*)state.Messages[1];
+            Assert.Equal("Configuration failed.", Marshal.PtrToStringUTF8((IntPtr)nestedMessage->Message));
+            Assert.Equal((int)NativeLogLevel.Error, nestedMessage->Level);
+            Assert.Equal(200, state.ReentrantError);
+            Assert.Equal(100, state.NestedConfigurationError);
+        }
+        finally
+        {
+            free(unassign());
+            foreach (IntPtr message in state.Messages)
+            {
+                freeLog((NativeLogMessageCallbackContext*)message);
+            }
+
+            handle.Free();
+        }
+    }
+
+    private static void AssertControl(NativeControlResult* result, int expected)
+    {
+        delegate* unmanaged<NativeControlResult*, void> free = &Entrypoint.IdWebFreeControlResult;
+        try
+        {
+            Assert.Equal(expected, result->ErrorCode);
+            if (expected == 0)
+            {
+                Assert.True(result->ErrorDescription is null);
+            }
+        }
+        finally
+        {
+            free(result);
+        }
+    }
+
+    [UnmanagedCallersOnly]
+    private static void Callback(NativeLogMessageCallbackContext* message, void* context)
+    {
+        var state = (CallbackState)GCHandle.FromIntPtr((IntPtr)context).Target!;
+        state.Messages.Add((IntPtr)message);
+        if (state.Messages.Count != 1)
+        {
+            return;
+        }
+
+        delegate* unmanaged<NativeControlResult*> unassign = &Entrypoint.IdWebUnassignLogMessageCallback;
+        delegate* unmanaged<NativeControlResult*, void> free = &Entrypoint.IdWebFreeControlResult;
+        NativeControlResult* result = unassign();
+        state.ReentrantError = result->ErrorCode;
+        free(result);
+        byte[] configuration = Encoding.UTF8.GetBytes("not-json\0");
+        delegate* unmanaged<byte*, byte*, NativeControlResult*> configure = &Entrypoint.IdWebConfigure;
+        fixed (byte* pointer = configuration)
+        {
+            NativeControlResult* nestedResult = configure(pointer, null);
+            state.NestedConfigurationError = nestedResult->ErrorCode;
+            free(nestedResult);
+        }
+    }
+
+    private sealed class CallbackState
+    {
+        internal List<IntPtr> Messages { get; } = new();
+        internal int ReentrantError { get; set; }
+        internal int NestedConfigurationError { get; set; }
+    }
+}

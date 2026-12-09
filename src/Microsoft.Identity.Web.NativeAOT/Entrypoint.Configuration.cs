@@ -3,13 +3,16 @@
 
 using System;
 using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Extensions.Logging;
 
 namespace Microsoft.Identity.Web.NativeAOT;
 
 public static unsafe partial class Entrypoint
 {
-    private const int CallbackErrorCode = 200;
-    private static readonly NativeRuntime s_runtime = new();
+    private static readonly UTF8Encoding s_utf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+    private static readonly NativeLogCallbacks s_logging = new();
+    private static readonly NativeRuntime s_runtime = new(s_logging);
 
     /// <summary>
     /// Entry point for configuring the native acquisition environment.
@@ -22,8 +25,23 @@ public static unsafe partial class Entrypoint
     {
         try
         {
-            s_runtime.Configure();
-            return AllocateControl(errorCode: 0, errorDescription: default);
+            NativeControlErrorCode errorCode = NativeControlErrorCode.Success;
+            ReadOnlySpan<byte> description = default;
+            try
+            {
+                string json = Marshal.PtrToStringUTF8((IntPtr)configurationJson)
+                    ?? throw new ArgumentException("Configuration JSON is required.");
+                string section = Marshal.PtrToStringUTF8((IntPtr)sectionName) ?? "AzureAd";
+                s_runtime.Configure(json, section);
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                errorCode = NativeControlErrorCode.ConfigurationError;
+                description = "Invalid or unsupported application configuration."u8;
+            }
+
+            s_logging.ConfigurationCompleted(errorCode == NativeControlErrorCode.Success);
+            return AllocateControl(errorCode, description);
         }
         catch (Exception exception)
         {
@@ -42,7 +60,7 @@ public static unsafe partial class Entrypoint
     public static NativeControlResult* IdWebAssignLogMessageCallback(
         delegate* unmanaged<NativeLogMessageCallbackContext*, void*, void> callback, void* context)
     {
-        return AllocateControl(CallbackErrorCode, "Not implemented."u8);
+        return ManageLogCallback((IntPtr)callback, (IntPtr)context, assign: true);
     }
 
     /// <summary>
@@ -52,17 +70,67 @@ public static unsafe partial class Entrypoint
     [UnmanagedCallersOnly(EntryPoint = nameof(IdWebUnassignLogMessageCallback))]
     public static NativeControlResult* IdWebUnassignLogMessageCallback()
     {
-        return AllocateControl(CallbackErrorCode, "Not implemented."u8);
+        return ManageLogCallback(IntPtr.Zero, IntPtr.Zero, assign: false);
     }
 
-    private static NativeControlResult* AllocateControl(int errorCode, ReadOnlySpan<byte> errorDescription)
+    private static NativeControlResult* ManageLogCallback(IntPtr callback, IntPtr context, bool assign)
+    {
+        try
+        {
+            try
+            {
+                if (assign)
+                {
+                    if (callback == IntPtr.Zero)
+                    {
+                        throw new ArgumentException("A logging callback is required.");
+                    }
+
+                    s_logging.Assign((level, message) => InvokeLogCallback(callback, context, level, message));
+                }
+                else
+                {
+                    s_logging.Unassign();
+                }
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                return AllocateControl(NativeControlErrorCode.CallbackError, "Invalid logging callback or registration state."u8);
+            }
+
+            return AllocateControl(NativeControlErrorCode.Success, errorDescription: default);
+        }
+        catch (Exception exception)
+        {
+            Environment.FailFast("Native AOT logging registration failed.", exception);
+            return null;
+        }
+    }
+
+    private static void InvokeLogCallback(IntPtr callback, IntPtr context, LogLevel level, string message)
+    {
+        try
+        {
+            NativeLogMessageCallbackContext* result = AllocateResult<NativeLogMessageCallbackContext>(s_utf8.GetBytes(message));
+            result->Message = (byte*)(result + 1);
+            result->Level = (int)level;
+            var invoke = (delegate* unmanaged<NativeLogMessageCallbackContext*, void*, void>)callback;
+            invoke(result, (void*)context);
+        }
+        catch (Exception exception)
+        {
+            Environment.FailFast("Native AOT logging callback failed.", exception);
+        }
+    }
+
+    private static NativeControlResult* AllocateControl(NativeControlErrorCode errorCode, ReadOnlySpan<byte> errorDescription)
     {
         try
         {
             int size = sizeof(NativeControlResult) + (errorDescription.IsEmpty ? 0 : errorDescription.Length + 1);
             var result = (NativeControlResult*)Marshal.AllocCoTaskMem(size);
             new Span<byte>(result, size).Clear();
-            result->ErrorCode = errorCode;
+            result->ErrorCode = (int)errorCode;
             if (!errorDescription.IsEmpty)
             {
                 result->ErrorDescription = (byte*)(result + 1);
