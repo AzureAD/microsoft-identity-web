@@ -122,10 +122,7 @@ public sealed class NativeMtlsTests
             NativeHeaderAcquisitionTests.CreateCertificate(), server);
         DownstreamApiOptions options = environment.Services.GetRequiredService<IOptionsMonitor<DownstreamApiOptions>>().Get("MtlsPop");
         options.Scopes = anonymous ? [] : options.Scopes;
-        if (!app)
-        {
-            environment.Configuration["DownstreamApis:MtlsPop:RequestAppToken"] = "false";
-        }
+        options.RequestAppToken = app;
 
         NativeAuthorizationHeaderRequest request = NativeHeaderAcquisitionTests.CreateRequest(
             null, subject: app ? null : NativeHeaderAcquisitionTests.CreateJwt("user"), service: "MtlsPop",
