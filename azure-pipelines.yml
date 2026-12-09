@@ -171,7 +171,12 @@ stages:
           New-Item -ItemType Directory -Path $artifactsDirectory -Force | Out-Null
           Write-Host '##vso[task.setvariable variable=BenchmarkStarted]true'
 
-          dotnet run --configuration Release --framework net8.0 -- --filter 'Benchmarks.TokenAcquisitionBenchmark.*' --exporters json
+          dotnet restore --source 'https://identitydivision.pkgs.visualstudio.com/_packaging/IDDP/nuget/v3/index.json'
+          if ($LASTEXITCODE -ne 0) {
+              throw "Benchmark restore failed with exit code $LASTEXITCODE."
+          }
+
+          dotnet run --configuration Release --framework net8.0 --no-restore -- --filter 'Benchmarks.TokenAcquisitionBenchmark.*' --exporters json
           if ($LASTEXITCODE -ne 0) {
               throw "Token acquisition benchmarks failed with exit code $LASTEXITCODE."
           }
