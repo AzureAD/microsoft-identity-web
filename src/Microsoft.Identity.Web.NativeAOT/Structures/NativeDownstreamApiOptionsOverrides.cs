@@ -12,12 +12,12 @@ namespace Microsoft.Identity.Web.NativeAOT;
 public unsafe struct NativeDownstreamApiOptionsOverrides
 {
     /// <summary>
-    /// Scope string pointers; NULL with a zero count inherits named service scopes.
+    /// Scope string pointers; a NULL pointer or zero count inherits named service scopes.
     /// </summary>
     public byte** Scopes;
 
     /// <summary>
-    /// Number of scopes, limited to 64; application acquisition requires one resource/.default scope.
+    /// Number of native scope entries, limited to 256 when the pointer is non-NULL; application acquisition requires one resource/.default scope.
     /// </summary>
     public int ScopesCount;
 
@@ -27,7 +27,7 @@ public unsafe struct NativeDownstreamApiOptionsOverrides
     public byte* Tenant;
 
     /// <summary>
-    /// Optional URL-encoded JSON-object claims request, limited to 1 MiB before decoding.
+    /// Optional URL-encoded JSON-object claims request.
     /// </summary>
     public byte* ClaimsJson;
 
@@ -37,7 +37,7 @@ public unsafe struct NativeDownstreamApiOptionsOverrides
     public byte* ManagedIdentityClientId;
 
     /// <summary>
-    /// Optional base64-encoded certificate with a private key, limited to 1 MiB; never log.
+    /// Optional base64-encoded certificate with a private key; never log.
     /// </summary>
     public byte* ManagedIdentityBase64encodedCertificate;
 
@@ -47,7 +47,7 @@ public unsafe struct NativeDownstreamApiOptionsOverrides
     public byte* AzureRegion;
 
     /// <summary>
-    /// Optional host-signed client assertion JWT, limited to 1 MiB; never log.
+    /// Optional host-signed client assertion JWT; never log.
     /// </summary>
     public byte* SignedClientAssertion;
 
@@ -107,7 +107,7 @@ public unsafe struct NativeDownstreamApiOptionsOverrides
     public byte* LongRunningWebApiSessionKey;
 
     /// <summary>
-    /// Optional JSON claims forwarded to IdWeb for the client assertion, limited to 1 MiB.
+    /// Optional JSON claims forwarded to IdWeb for the client assertion.
     /// </summary>
     public byte* ClientAssertionClaims;
 

@@ -64,7 +64,24 @@ internal sealed class NativeLogCallbacks
             success ? "Configuration succeeded." : "Configuration failed.");
 
     internal void EnvironmentDisposalFailed() =>
-        Dispatch(LogLevel.Error, "Retired native environment disposal failed.");
+        BoundaryFailure("Retired native environment disposal failed.");
+
+    internal void BoundaryFailure(string message)
+    {
+        if (s_callbackDepth != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            Dispatch(LogLevel.Error, message);
+        }
+        catch (Exception)
+        {
+            // Reporting is the last fallback; do not recurse or unwind through the native ABI.
+        }
+    }
 
     internal void Dispatch(LogLevel level, string message)
     {

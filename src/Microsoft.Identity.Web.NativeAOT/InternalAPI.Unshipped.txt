@@ -1,15 +1,47 @@
 #nullable enable
-Microsoft.Identity.Web.NativeAOT.Entrypoint
+Microsoft.Identity.Web.NativeAOT.NativeLogCallbacks.BoundaryFailure(string! message) -> void
+Microsoft.Identity.Web.NativeAOT.NativeAuthorizationHeaderJsonContext
+Microsoft.Identity.Web.NativeAOT.NativeAcquisitionContext
+Microsoft.Identity.Web.NativeAOT.NativeAcquisitionContext.DownstreamOptions.get -> Microsoft.Identity.Abstractions.DownstreamApiOptions!
+Microsoft.Identity.Web.NativeAOT.NativeAcquisitionContext.NativeAcquisitionContext() -> void
+Microsoft.Identity.Web.NativeAOT.NativeAcquisitionContext.NativeAcquisitionContext(Microsoft.Identity.Abstractions.DownstreamApiOptions! downstreamOptions, Microsoft.Identity.Web.TokenAcquisitionOptions! tokenOptions, System.Security.Claims.ClaimsPrincipal? user) -> void
+Microsoft.Identity.Web.NativeAOT.NativeAcquisitionContext.TokenOptions.get -> Microsoft.Identity.Web.TokenAcquisitionOptions!
+Microsoft.Identity.Web.NativeAOT.NativeAcquisitionContext.User.get -> System.Security.Claims.ClaimsPrincipal?
+Microsoft.Identity.Web.NativeAOT.NativeAuthorizationHeaderOperation
+Microsoft.Identity.Web.NativeAOT.NativeAuthorizationHeaderRequest
+Microsoft.Identity.Web.NativeAOT.NativeAuthorizationHeaderRequest.AcquireAsync(Microsoft.Identity.Web.NativeAOT.NativeEnvironment! environment) -> System.Threading.Tasks.Task<Microsoft.Identity.Abstractions.OperationResult<Microsoft.Identity.Abstractions.AuthorizationHeaderInformation!, Microsoft.Identity.Abstractions.AuthorizationHeaderError!>>!
+Microsoft.Identity.Web.NativeAOT.NativeAuthorizationHeaderRequest.CorrelationId.get -> System.Guid
+Microsoft.Identity.Web.NativeAOT.NativeAuthorizationHeaderRequest.CreateAcquisitionContext(Microsoft.Identity.Web.NativeAOT.NativeEnvironment! environment, bool allowAnonymous) -> Microsoft.Identity.Web.NativeAOT.NativeAcquisitionContext
+Microsoft.Identity.Web.NativeAOT.NativeAuthorizationHeaderRequest.NativeAuthorizationHeaderRequest() -> void
+Microsoft.Identity.Web.NativeAOT.NativeAuthorizationHeaderRequest.DownstreamApiName.get -> string?
+Microsoft.Identity.Web.NativeAOT.NativeAuthorizationHeaderRequest.SessionKey.get -> string?
+Microsoft.Identity.Web.NativeAOT.NativeAuthorizationHeaderRequest.SignedAssertion.get -> string?
+Microsoft.Identity.Web.NativeAOT.NativeClientAssertionProvider
+Microsoft.Identity.Web.NativeAOT.NativeClientAssertionProvider.CredentialSource.get -> Microsoft.Identity.Abstractions.CredentialSource
+Microsoft.Identity.Web.NativeAOT.NativeClientAssertionProvider.LoadIfNeededAsync(Microsoft.Identity.Abstractions.CredentialDescription! credentialDescription, Microsoft.Identity.Abstractions.CredentialSourceLoaderParameters? parameters) -> System.Threading.Tasks.Task!
+Microsoft.Identity.Web.NativeAOT.NativeClientAssertionProvider.Name.get -> string!
+Microsoft.Identity.Web.NativeAOT.NativeClientAssertionProvider.NativeClientAssertionProvider() -> void
+Microsoft.Identity.Web.NativeAOT.NativeClientSignedAssertion
+Microsoft.Identity.Web.NativeAOT.NativeClientSignedAssertion.NativeClientSignedAssertion(string! assertion) -> void
 Microsoft.Identity.Web.NativeAOT.NativeConfigurationProvider
 Microsoft.Identity.Web.NativeAOT.NativeControlErrorCode
 Microsoft.Identity.Web.NativeAOT.NativeControlErrorCode.CallbackError = 200 -> Microsoft.Identity.Web.NativeAOT.NativeControlErrorCode
 Microsoft.Identity.Web.NativeAOT.NativeControlErrorCode.ConfigurationError = 100 -> Microsoft.Identity.Web.NativeAOT.NativeControlErrorCode
 Microsoft.Identity.Web.NativeAOT.NativeControlErrorCode.Success = 0 -> Microsoft.Identity.Web.NativeAOT.NativeControlErrorCode
+Microsoft.Identity.Web.NativeAOT.NativeDownstreamApiOperation
+Microsoft.Identity.Web.NativeAOT.NativeDownstreamApiRequest
+Microsoft.Identity.Web.NativeAOT.NativeDownstreamApiRequest.CallAsync(Microsoft.Identity.Web.NativeAOT.NativeEnvironment! environment) -> System.Threading.Tasks.Task<nint>!
+Microsoft.Identity.Web.NativeAOT.NativeDownstreamApiRequest.CorrelationId.get -> System.Guid
+Microsoft.Identity.Web.NativeAOT.NativeDownstreamApiRequest.NativeDownstreamApiRequest() -> void
 Microsoft.Identity.Web.NativeAOT.NativeEnvironment
+Microsoft.Identity.Web.NativeAOT.NativeEnvironment.ApplicationNames.get -> System.Collections.Generic.HashSet<string!>!
 Microsoft.Identity.Web.NativeAOT.NativeEnvironment.Configuration.get -> Microsoft.Extensions.Configuration.IConfigurationRoot!
 Microsoft.Identity.Web.NativeAOT.NativeEnvironment.Dispose() -> void
 Microsoft.Identity.Web.NativeAOT.NativeEnvironment.NativeEnvironment(string! json, string! sectionName, Microsoft.Identity.Web.NativeAOT.NativeLogCallbacks! logging) -> void
+Microsoft.Identity.Web.NativeAOT.NativeEnvironment.Release() -> void
+Microsoft.Identity.Web.NativeAOT.NativeEnvironment.DownstreamApiNames.get -> System.Collections.Generic.HashSet<string!>!
 Microsoft.Identity.Web.NativeAOT.NativeEnvironment.Services.get -> Microsoft.Extensions.DependencyInjection.ServiceProvider!
+Microsoft.Identity.Web.NativeAOT.NativeEnvironment.TryRetain() -> bool
 Microsoft.Identity.Web.NativeAOT.NativeLogCallbacks
 Microsoft.Identity.Web.NativeAOT.NativeLogCallbacks.Assign(System.Action<Microsoft.Extensions.Logging.LogLevel, string!>! callback) -> void
 Microsoft.Identity.Web.NativeAOT.NativeLogCallbacks.ConfigurationCompleted(bool success) -> void
@@ -20,10 +52,15 @@ Microsoft.Identity.Web.NativeAOT.NativeLogCallbacks.NativeLogCallbacks() -> void
 Microsoft.Identity.Web.NativeAOT.NativeLogCallbacks.Unassign() -> void
 Microsoft.Identity.Web.NativeAOT.NativeLogRedactor
 Microsoft.Identity.Web.NativeAOT.NativeLogRedactor.NativeLogRedactor() -> void
+Microsoft.Identity.Web.NativeAOT.NativeMarshalling
 Microsoft.Identity.Web.NativeAOT.NativeRuntime
+Microsoft.Identity.Web.NativeAOT.NativeRuntime.Acquire(out Microsoft.Identity.Web.NativeAOT.NativeEnvironment! environment) -> System.IDisposable!
 Microsoft.Identity.Web.NativeAOT.NativeRuntime.Configure(string! json, string! sectionName) -> void
 Microsoft.Identity.Web.NativeAOT.NativeRuntime.Environment.get -> Microsoft.Identity.Web.NativeAOT.NativeEnvironment!
 Microsoft.Identity.Web.NativeAOT.NativeRuntime.NativeRuntime(Microsoft.Identity.Web.NativeAOT.NativeLogCallbacks! logging) -> void
+Microsoft.Identity.Web.NativeAOT.NativeRuntimeLease
+Microsoft.Identity.Web.NativeAOT.NativeRuntimeLease.Dispose() -> void
+Microsoft.Identity.Web.NativeAOT.NativeRuntimeLease.NativeRuntimeLease(Microsoft.Identity.Web.NativeAOT.NativeEnvironment! environment) -> void
 Microsoft.Identity.Web.NativeAOT.NativeSdkLogger
 Microsoft.Identity.Web.NativeAOT.NativeSdkLogger.BeginScope<TState>(TState state) -> System.IDisposable?
 Microsoft.Identity.Web.NativeAOT.NativeSdkLogger.IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) -> bool
@@ -33,6 +70,26 @@ Microsoft.Identity.Web.NativeAOT.NativeSdkLoggerProvider
 Microsoft.Identity.Web.NativeAOT.NativeSdkLoggerProvider.CreateLogger(string! categoryName) -> Microsoft.Extensions.Logging.ILogger!
 Microsoft.Identity.Web.NativeAOT.NativeSdkLoggerProvider.Dispose() -> void
 Microsoft.Identity.Web.NativeAOT.NativeSdkLoggerProvider.NativeSdkLoggerProvider(Microsoft.Identity.Web.NativeAOT.NativeLogCallbacks! logging) -> void
+override Microsoft.Identity.Web.NativeAOT.NativeClientSignedAssertion.GetClientAssertionAsync(Microsoft.Identity.Client.AssertionRequestOptions? assertionRequestOptions) -> System.Threading.Tasks.Task<Microsoft.Identity.Web.ClientAssertion!>!
 override Microsoft.Identity.Web.NativeAOT.NativeLogRedactor.GetRedactedLength(System.ReadOnlySpan<char> input) -> int
 override Microsoft.Identity.Web.NativeAOT.NativeLogRedactor.Redact(System.ReadOnlySpan<char> source, System.Span<char> destination) -> int
+static Microsoft.Identity.Web.NativeAOT.NativeAuthorizationHeaderOperation.Deliver(nint callback, nint context, nint result) -> void
+static Microsoft.Identity.Web.NativeAOT.NativeAuthorizationHeaderOperation.Failure(System.Exception! error, System.Guid correlation) -> nint
+static Microsoft.Identity.Web.NativeAOT.NativeAuthorizationHeaderOperation.GetFailureInfo(System.Exception! error) -> (int Status, string? Challenge)
+static Microsoft.Identity.Web.NativeAOT.NativeAuthorizationHeaderOperation.RunAsync(Microsoft.Identity.Web.NativeAOT.NativeAuthorizationHeaderRequest! request, Microsoft.Identity.Web.NativeAOT.NativeEnvironment! environment, System.IDisposable! lease, Microsoft.Identity.Web.NativeAOT.NativeLogCallbacks! logging) -> System.Threading.Tasks.Task<nint>!
+static Microsoft.Identity.Web.NativeAOT.NativeAuthorizationHeaderOperation.Submit(Microsoft.Identity.Web.NativeAOT.NativeAuthorizationHeaderRequest! request, Microsoft.Identity.Web.NativeAOT.NativeEnvironment! environment, System.IDisposable! lease, Microsoft.Identity.Web.NativeAOT.NativeLogCallbacks! logging, nint callback, nint context) -> void
+static Microsoft.Identity.Web.NativeAOT.NativeAuthorizationHeaderRequest.Read(Microsoft.Identity.Web.NativeAOT.NativeValidationResult* context, Microsoft.Identity.Web.NativeAOT.NativeDownstreamAuthorizationHeaderInput* input, byte* downstreamApiName, out System.Guid correlationId) -> Microsoft.Identity.Web.NativeAOT.NativeAuthorizationHeaderRequest!
+static Microsoft.Identity.Web.NativeAOT.NativeAuthorizationHeaderRequest.ValidateAssertion(string! assertion, string? clientId) -> void
 static Microsoft.Identity.Web.NativeAOT.NativeConfigurationProvider.Parse(string! json) -> Microsoft.Extensions.Configuration.IConfigurationRoot!
+static Microsoft.Identity.Web.NativeAOT.NativeDownstreamApiOperation.Allocate(int status, System.Guid correlationId, string? error, string? challenge, string? body) -> nint
+static Microsoft.Identity.Web.NativeAOT.NativeDownstreamApiOperation.Deliver(nint callback, nint context, nint result) -> void
+static Microsoft.Identity.Web.NativeAOT.NativeDownstreamApiOperation.Failure(System.Exception! error, System.Guid correlationId) -> nint
+static Microsoft.Identity.Web.NativeAOT.NativeDownstreamApiOperation.RunAsync(Microsoft.Identity.Web.NativeAOT.NativeDownstreamApiRequest! request, Microsoft.Identity.Web.NativeAOT.NativeEnvironment! environment, System.IDisposable! lease, Microsoft.Identity.Web.NativeAOT.NativeLogCallbacks! logging) -> System.Threading.Tasks.Task<nint>!
+static Microsoft.Identity.Web.NativeAOT.NativeDownstreamApiOperation.Submit(Microsoft.Identity.Web.NativeAOT.NativeDownstreamApiRequest! request, Microsoft.Identity.Web.NativeAOT.NativeEnvironment! environment, System.IDisposable! lease, Microsoft.Identity.Web.NativeAOT.NativeLogCallbacks! logging, nint callback, nint context) -> void
+static Microsoft.Identity.Web.NativeAOT.NativeDownstreamApiRequest.Read(Microsoft.Identity.Web.NativeAOT.NativeValidationResult* context, Microsoft.Identity.Web.NativeAOT.NativeDownstreamApiInput* input, byte* downstreamApiName, out System.Guid correlationId) -> Microsoft.Identity.Web.NativeAOT.NativeDownstreamApiRequest!
+static Microsoft.Identity.Web.NativeAOT.NativeMarshalling.AllocateResult<T>(int payloadLength) -> T*
+static Microsoft.Identity.Web.NativeAOT.NativeMarshalling.FreeResult<T>(T* result) -> void
+static Microsoft.Identity.Web.NativeAOT.NativeMarshalling.GetTextSize(System.ReadOnlySpan<string?> values) -> int
+static Microsoft.Identity.Web.NativeAOT.NativeMarshalling.ReadText(byte* pointer) -> string?
+static Microsoft.Identity.Web.NativeAOT.NativeMarshalling.WriteText(string? value, ref System.Span<byte> buffer) -> byte*
+static readonly Microsoft.Identity.Web.NativeAOT.NativeClientAssertionProvider.Assertion -> System.Threading.AsyncLocal<string?>!
