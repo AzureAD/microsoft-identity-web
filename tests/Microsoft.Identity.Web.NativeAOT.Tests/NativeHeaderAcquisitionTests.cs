@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
@@ -59,7 +60,7 @@ public sealed class NativeHeaderAcquisitionTests
         using var server = new TokenServer();
         using NativeEnvironment environment = CreateEnvironment(CreateCertificate(), server);
         string subject = CreateJwt("host-user");
-        NativeAuthorizationHeaderRequest request = CreateRequest("api://resource/read", subject: subject, tenant: Tenant);
+        NativeAuthorizationHeaderRequest request = CreateRequest("api://resource/read", subject: subject, tenant: Tenant, service: "Obo");
 
         // Act
         await request.AcquireAsync(environment);
@@ -109,8 +110,8 @@ public sealed class NativeHeaderAcquisitionTests
 
         // Act
         await Task.WhenAll(
-            CreateRequest(scope, subject: subject, assertion: first).AcquireAsync(environment),
-            CreateRequest(scope, subject: subject, assertion: second).AcquireAsync(environment));
+            CreateRequest(scope, subject: subject, assertion: first, service: obo ? "Obo" : "Exact").AcquireAsync(environment),
+            CreateRequest(scope, subject: subject, assertion: second, service: obo ? "Obo" : "Exact").AcquireAsync(environment));
 
         // Assert
         Assert.Equal(2, server.Bodies.Count);
@@ -135,6 +136,108 @@ public sealed class NativeHeaderAcquisitionTests
         Assert.Equal(2, server.Bodies.Count);
         Assert.Equal(ClientId, server.Bodies[0]["client_id"]);
         Assert.Equal(AlternateClientId, server.Bodies[1]["client_id"]);
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData(null, true)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task RequestAppTokenSelectsFlowAsync(bool? requestAppToken, bool hasSubject)
+    {
+        // Arrange
+        using var server = new TokenServer();
+        using NativeEnvironment environment = CreateEnvironment(CreateCertificate(), server);
+        string service = requestAppToken switch
+        {
+            true => "Exact",
+            false => "Obo",
+            null => "DefaultFlow"
+        };
+        string? subject = hasSubject ? CreateJwt("host-user") : null;
+        NativeAuthorizationHeaderRequest request = CreateRequest("api://resource/.default", subject: subject, service: service);
+
+        // Act and assert
+        if (requestAppToken != true && !hasSubject)
+        {
+            await Assert.ThrowsAsync<ArgumentException>(() => request.AcquireAsync(environment));
+            Assert.Empty(server.Bodies);
+        }
+        else
+        {
+            var result = await request.AcquireAsync(environment);
+            Assert.True(result.Succeeded);
+            Dictionary<string, string> body = Assert.Single(server.Bodies);
+            Assert.Equal(requestAppToken == true ? "client_credentials" : "urn:ietf:params:oauth:grant-type:jwt-bearer", body["grant_type"]);
+            if (requestAppToken == true)
+            {
+                Assert.False(body.ContainsKey("assertion"));
+            }
+            else
+            {
+                Assert.Equal(subject, body["assertion"]);
+                Assert.Equal("on_behalf_of", body["requested_token_use"]);
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UnnamedHeaderRequestDefaultsToUserFlowAsync(bool hasSubject)
+    {
+        // Arrange
+        using var server = new TokenServer();
+        using NativeEnvironment environment = CreateEnvironment(CreateCertificate(), server);
+        NativeAuthorizationHeaderRequest request = CreateRequest(
+            "api://resource/.default", subject: hasSubject ? CreateJwt("host-user") : null, service: null);
+
+        // Act and assert
+        if (hasSubject)
+        {
+            var result = await request.AcquireAsync(environment);
+            Assert.True(result.Succeeded);
+            Assert.Equal("on_behalf_of", Assert.Single(server.Bodies)["requested_token_use"]);
+        }
+        else
+        {
+            await Assert.ThrowsAsync<ArgumentException>(() => request.AcquireAsync(environment));
+            Assert.Empty(server.Bodies);
+        }
+    }
+
+    [Theory]
+    [InlineData("DefaultFlow")]
+    [InlineData("Obo")]
+    public async Task LongRunningOboSessionReusesCachedTokenWithoutSubjectAsync(string service)
+    {
+        // Arrange
+        using var server = new TokenServer();
+        using NativeEnvironment environment = CreateEnvironment(CreateCertificate(), server);
+        string subject = CreateJwt("host-user");
+        NativeAuthorizationHeaderRequest initial = CreateRequest(
+            "api://resource/read", subject: subject, service: service, refresh: false, session: "AllocateForMe");
+
+        // Act
+        var acquired = await initial.AcquireAsync(environment);
+        Assert.False(string.IsNullOrEmpty(initial.SessionKey));
+        Assert.NotEqual("AllocateForMe", initial.SessionKey);
+        NativeAuthorizationHeaderRequest resumed = CreateRequest(
+            "api://resource/read", service: service, refresh: false, session: initial.SessionKey);
+        var cached = await resumed.AcquireAsync(environment);
+
+        // Assert
+        Assert.True(acquired.Succeeded);
+        Assert.True(cached.Succeeded);
+        Assert.NotNull(cached.Result);
+        Assert.NotNull(cached.Result.Metadata);
+        Assert.Equal(AcquiredTokenSource.Cache, cached.Result.Metadata.TokenSource);
+        Assert.Equal(initial.SessionKey, resumed.SessionKey);
+        Dictionary<string, string> body = Assert.Single(server.Bodies);
+        Assert.Equal(subject, body["assertion"]);
+        Assert.Equal("on_behalf_of", body["requested_token_use"]);
     }
 
     [Fact]
@@ -370,6 +473,9 @@ public sealed class NativeHeaderAcquisitionTests
                 "Obo": {"Scopes":["api://resource/read"],"RequestAppToken":false,
                   "BaseUrl":"https://api.example.test/v1/","RelativePath":"user"
                 },
+                "DefaultFlow": {"Scopes":["api://resource/.default"],
+                  "BaseUrl":"https://api.example.test/v1/","RelativePath":"user"
+                },
                 "Anonymous": {"BaseUrl":"https://api.example.test/v1/","RelativePath":"public"},
                 "Unsupported": {"Scopes":["api://resource/.default"],"RequestAppToken":true,
                   "BaseUrl":"https://api.example.test/","ProtocolScheme":"MTLS_POP"
@@ -513,32 +619,43 @@ public sealed class NativeHeaderAcquisitionTests
 
     private static unsafe NativeAuthorizationHeaderRequest CreateScopeArrayRequest(string[] scopes, string subject)
     {
-        byte[] bytes = Encoding.UTF8.GetBytes(string.Join('\0', scopes) + '\0');
         byte[] subjectBytes = Encoding.UTF8.GetBytes(subject + '\0');
+        var pins = new GCHandle[scopes.Length];
         byte** pointers = stackalloc byte*[scopes.Length];
-        fixed (byte* pointer = bytes)
-        fixed (byte* subjectPointer = subjectBytes)
+        try
         {
-            int offset = 0;
             for (int i = 0; i < scopes.Length; i++)
             {
-                pointers[i] = pointer + offset;
-                offset += Encoding.UTF8.GetByteCount(scopes[i]) + 1;
+                pins[i] = GCHandle.Alloc(Encoding.UTF8.GetBytes(scopes[i] + '\0'), GCHandleType.Pinned);
+                pointers[i] = (byte*)pins[i].AddrOfPinnedObject();
             }
 
-            NativeDownstreamAuthorizationHeaderInput input = default;
-            input.Overrides.Scopes = pointers;
-            input.Overrides.ScopesCount = scopes.Length;
-            NativeValidationResult context = default;
-            context.HttpResponseStatusCode = 200;
-            context.SubjectToken = subjectPointer;
-            return NativeAuthorizationHeaderRequest.Read(&context, &input, null, out _);
+            fixed (byte* subjectPointer = subjectBytes)
+            {
+                NativeDownstreamAuthorizationHeaderInput input = default;
+                input.Overrides.Scopes = pointers;
+                input.Overrides.ScopesCount = scopes.Length;
+                NativeValidationResult context = default;
+                context.HttpResponseStatusCode = 200;
+                context.SubjectToken = subjectPointer;
+                return NativeAuthorizationHeaderRequest.Read(&context, &input, null, out _);
+            }
+        }
+        finally
+        {
+            foreach (GCHandle pin in pins)
+            {
+                if (pin.IsAllocated)
+                {
+                    pin.Free();
+                }
+            }
         }
     }
 
     private static unsafe NativeAuthorizationHeaderRequest CreateRequest(string? scope, string? subject = null, string? tenant = null,
         string? certificate = null, string? clientId = null, string? assertion = null, string? clientClaims = null,
-        string? service = null, string? claims = null, bool refresh = true)
+        string? service = "Exact", string? claims = null, bool refresh = true, string? session = null)
     {
         static byte[]? Encode(string? value) => value is null ? null : Encoding.UTF8.GetBytes(value + "\0");
         fixed (byte* scopePointer = Encode(scope))
@@ -550,6 +667,7 @@ public sealed class NativeHeaderAcquisitionTests
         fixed (byte* clientClaimsPointer = Encode(clientClaims))
         fixed (byte* servicePointer = Encode(service))
         fixed (byte* claimsPointer = Encode(claims))
+        fixed (byte* sessionPointer = Encode(session))
         {
             byte* scopeValue = scopePointer;
             NativeDownstreamAuthorizationHeaderInput input = default;
@@ -562,6 +680,7 @@ public sealed class NativeHeaderAcquisitionTests
             input.Overrides.ManagedIdentityClientId = clientIdPointer;
             input.Overrides.SignedClientAssertion = assertionPointer;
             input.Overrides.ClientAssertionClaims = clientClaimsPointer;
+            input.Overrides.LongRunningWebApiSessionKey = sessionPointer;
             NativeValidationResult context = default;
             context.HttpResponseStatusCode = 200;
             context.SubjectToken = subjectPointer;

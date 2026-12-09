@@ -187,12 +187,7 @@ internal sealed class NativeAuthorizationHeaderRequest
         }
 
         string[] scopes = _scopes ?? downstreamApiOptions.Scopes?.ToArray() ?? Array.Empty<string>();
-        bool app = _subject is null && string.IsNullOrEmpty(options.LongRunningWebApiSessionKey);
-        string? appSetting = section?["RequestAppToken"];
-        if (appSetting is not null && !bool.TryParse(appSetting, out app))
-        {
-            throw new ArgumentException("RequestAppToken must be a boolean.");
-        }
+        bool app = downstreamApiOptions.RequestAppToken;
 
         bool anonymous = allowAnonymous && scopes.Length == 0;
         if ((!anonymous && scopes.Length == 0) || scopes.Any(string.IsNullOrWhiteSpace)
@@ -302,7 +297,6 @@ internal sealed class NativeAuthorizationHeaderRequest
         }
 
         downstreamApiOptions.Scopes = scopes;
-        downstreamApiOptions.RequestAppToken = app;
         downstreamApiOptions.AcquireTokenOptions = options;
         return new NativeAcquisitionContext(downstreamApiOptions, options, user);
     }

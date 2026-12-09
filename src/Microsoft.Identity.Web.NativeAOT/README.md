@@ -104,8 +104,7 @@ result with the matching export. Synchronous exports return read-only
 The matching free exports release the allocation without wiping its contents.
 Alternatively, use `CoTaskMemFree` on Windows, `free` on Linux or C++
 `IdWeb::ResultPtr<T>`; these also release it without wiping.
-Never free embedded pointers separately. Returned Windows
-binding certificates have independent ownership, described below.
+Never free embedded pointers separately.
 
 `ResultPtr<T>` is a const, noncopyable and nonmovable owner. Construct it
 directly from a returned result pointer and let it release the allocation at
@@ -204,12 +203,13 @@ caps; managed SDK, HTTP-client and allocation limits still apply.
 Acquisition and downstream calls use managed SDK/HTTP-client timeout behavior,
 without an additional native deadline.
 
-`RequestAppToken` selects application or user acquisition. When absent, a user
-assertion or long-running OBO session selects user
-acquisition; otherwise application acquisition is used. Managed identity is
-application-only. A user flow without user context fails rather than falling
-back to an application token. HTTP services with no effective scopes are
-anonymous and do not acquire a token.
+The named service's `RequestAppToken` selects application (`true`) or user
+(`false`) acquisition. It defaults to `false`, including when no service name
+is supplied. Application acquisition requires a named service with
+`RequestAppToken: true`; supplying or omitting a subject token does not change
+the selected flow. A user flow requires a user assertion or an existing
+long-running OBO session and never falls back to an application token.
+HTTP services with no effective scopes are anonymous and do not acquire a token.
 
 Unless qualified otherwise, the request fields below belong to `input.overrides`.
 
@@ -217,7 +217,7 @@ Unless qualified otherwise, the request fields below belong to `input.overrides`
 |---|---|
 | OBO | Supply an authenticated caller's compact JWT in `IdWebValidationResult.subjectToken`. Independently supply `overrides.signedClientAssertion` when the middle tier authenticates with a caller-signed client assertion. |
 | Long-running OBO | Start with a user assertion and `longRunningWebApiSessionKey`; `"AllocateForMe"` generates a key. Resume using the returned key without an assertion. |
-| Pure managed identity | Configure the named service's `AcquireTokenOptions.ManagedIdentity`; set `UserAssignedClientId` for a user-assigned identity. |
+| Pure managed identity | Unavailable in this revision; `AcquireTokenOptions.ManagedIdentity` is rejected. Managed-identity-backed client assertions remain supported as credentials. |
 | Request-local client | Set `managedIdentityClientId` and exactly one of `managedIdentityBase64encodedCertificate` (base64 private-key container) or `signedClientAssertion`; optional `azureRegion`. |
 | Assertion FMI | JSON defaults use `ExtraParameters.IDWEB_FMI_PATH_FOR_CLIENT_ASSERTION`. `fmiPath` separately selects the acquired token's path. |
 
@@ -234,12 +234,12 @@ Supported sources include `ClientSecret`, `Path`, `Base64Encoded`,
 The managed loader selects a loadable credential; this does not promise retry
 with another credential after endpoint rejection.
 
-`CustomSignedAssertion` supports these statically registered provider names:
+`CustomSignedAssertion` provider availability:
 
 | Provider | Settings |
 |---|---|
 | `NativePerRequestClientAssertion` | Supply `overrides.signedClientAssertion` on every acquisition. |
-| `OidcIdpSignedAssertion` | `CustomSignedAssertionProviderData.ConfigurationSection` identifies the bootstrap application section. |
+| `OidcIdpSignedAssertion` | Unavailable in this revision; the managed `AddOidcFic` provider is not registered. |
 
 Assertions require a signed, non-encrypted compact JWT with future `exp`.
 Per-request assertions must match the selected client ID, are copied before
@@ -247,9 +247,9 @@ async return and are rechecked before use. The identity provider validates
 signatures. The host owns renewal; assertion rotation alone does not bypass the
 access-token cache. Certificate loading is lazy and follows managed ownership.
 
-OIDC federation uses managed `AddOidcFic` behavior, including bootstrap warm-up,
-FMI, `TokenExchangeUrl` and root `CloudMetadata` audience overrides. Provision
-federation trust separately. Root `KeyAttestation.Enabled: true` registers the
+OIDC federation through `OidcIdpSignedAssertion` is a follow-up feature; a project
+reference to the managed package does not enable its provider.
+Root `KeyAttestation.Enabled: true` registers the
 managed key-attestation provider; its OS, Credential Guard and environment
 requirements still apply.
 
@@ -280,9 +280,10 @@ or raw refresh-token import/export.
 
 | Mode | Selection and ownership |
 |---|---|
-| Bearer | Default token/header mode. |
+| Bearer | The only token/header mode enabled in this revision; omit `ProtocolScheme` or set it to `Bearer`. |
 | mTLS-bound token | Configure `ProtocolScheme = "MTLS_POP"` on the named service for application headers or HTTP. Requires an actual bound token and usable private-key certificate; no ordinary HTTP fallback. |
-| Certificate-only mTLS | Configure `ProtocolScheme = "MTLS"` on the named HTTP service to use the selected application's certificate without acquiring a token. |
+| PoP-bound token | Unavailable in this revision; non-Bearer protocols, `PopPublicKey` and `PopClaim` are rejected. |
+| Certificate-only mTLS | Unavailable in this revision; `ProtocolScheme = "MTLS"` is rejected. |
 
 The native request ABI does not expose per-request protocol or PoP signing
 settings.

@@ -109,9 +109,8 @@ typedef struct IdWebValidationResult
  * NULL fields inherit defaults where supported.
  * Reserved fields must remain NULL or zero and are ignored.
  * The SDK copies the entire pointer graph before async submission returns.
- * The named service's RequestAppToken selects application or user acquisition.
- * Without that setting, user context selects user acquisition; otherwise application acquisition is used.
- * Managed identity supports only application acquisition.
+ * The named service's RequestAppToken selects application (true) or user (false) acquisition.
+ * It defaults to false, including when no service is named; user context never changes the flow.
  */
 typedef struct IdWebDownstreamApiOptionsOverrides
 {
@@ -262,7 +261,7 @@ IDWEB_API void IDWEB_CALLTYPE IdWebFreeControlResult(const IdWebControlResult* r
 
 /**
  * Acquires a token and supported Authorization header synchronously with optional host-authenticated user context.
- * Named RequestAppToken selects the flow; without that setting, context presence selects the flow.
+ * Named RequestAppToken selects the flow and defaults to false (user acquisition).
  * Required OBO never falls back.
  * Header and acquisition metadata come from one acquisition. Borrowed inputs must remain readable until return.
  * @param validationResult Optional exchange context; parsed, not authenticated or decrypted by this API.
@@ -275,8 +274,9 @@ IDWEB_API const IdWebDownstreamAuthorizationHeaderResult* IDWEB_CALLTYPE IdWebGe
 
 /**
  * Acquires a token and supported Authorization header synchronously without inbound user context.
- * Unauthenticated does not mean anonymous outbound access: configured application credentials are used.
- * Configuration selecting OBO fails without falling back; borrowed inputs remain valid until return.
+ * Application acquisition requires a named service with RequestAppToken=true.
+ * User acquisition requires an existing OBO session; otherwise it fails without fallback.
+ * Borrowed inputs remain valid until return.
  * @param input Required header input with acquisition options and optional explicit scopes.
  * @param downstreamApiName Optional borrowed UTF-8 entry name in DownstreamApis; NULL requires explicit scopes.
  * @return Owned header/outcome; free with IdWebFreeDownstreamAuthorizationHeaderResult.
@@ -286,7 +286,7 @@ IDWEB_API const IdWebDownstreamAuthorizationHeaderResult* IDWEB_CALLTYPE IdWebGe
 
 /**
  * Acquires a token and synchronously calls a named HTTPS API with optional host-authenticated user context.
- * Flow follows named RequestAppToken, then context presence; required OBO never falls back.
+ * Flow follows named RequestAppToken, defaulting to false (user acquisition); required OBO never falls back.
  * HTTPS redirects and timeouts follow managed HTTP-client defaults; redirects clear Authorization.
  * Non-2xx results retain the response body when available.
  * @param validationResult Optional exchange context; parsed, not authenticated or decrypted by this API.
@@ -298,8 +298,9 @@ IDWEB_API const IdWebDownstreamApiResult* IDWEB_CALLTYPE IdWebCallDownstreamApi(
     const IdWebValidationResult* validationResult, const IdWebDownstreamApiInput* input, const char* downstreamApiName);
 
 /**
- * Acquires an application token and synchronously calls a named HTTPS API without inbound user context.
- * Outbound access is authenticated with configured credentials; selecting OBO fails without fallback.
+ * Synchronously calls a named HTTPS API without inbound user context.
+ * Token acquisition requires RequestAppToken=true or an existing OBO session; missing context never selects app acquisition.
+ * Services without scopes are anonymous and do not acquire a token.
  * HTTPS redirects and timeouts follow managed HTTP-client defaults; redirects clear Authorization.
  * Non-2xx results retain the response body when available.
  * @param input Required HTTP input; all borrowed UTF-8 strings remain valid until return.
@@ -311,7 +312,7 @@ IDWEB_API const IdWebDownstreamApiResult* IDWEB_CALLTYPE IdWebCallDownstreamApiU
 
 /**
  * Submits header acquisition with optional host-authenticated user context, copying inputs before return.
- * Named RequestAppToken, then context presence select the flow; required OBO never falls back.
+ * Named RequestAppToken selects the flow and defaults to false (user acquisition); required OBO never falls back.
  * Normally completes exactly once on success or failure, possibly inline before this function returns.
  * @param validationResult Optional exchange context; parsed, not authenticated or decrypted by this API.
  * @param input Required borrowed header input; explicit scopes override named scopes.
@@ -326,7 +327,7 @@ IDWEB_API void IDWEB_CALLTYPE IdWebGetAuthorizationHeaderAsync(
 
 /**
  * Submits header acquisition without inbound user context, copying inputs before return.
- * Uses configured application credentials, not anonymous access; OBO selection fails without fallback.
+ * Application acquisition requires RequestAppToken=true; user acquisition requires an existing OBO session.
  * Normally completes exactly once on success or failure, possibly inline before this function returns.
  * @param input Required borrowed header input with acquisition options and optional explicit scopes.
  * @param downstreamApiName Optional borrowed UTF-8 entry name in DownstreamApis; NULL requires explicit scopes.
@@ -340,7 +341,7 @@ IDWEB_API void IDWEB_CALLTYPE IdWebGetAuthorizationHeaderUnauthenticatedAsync(
 
 /**
  * Submits an authenticated HTTPS call with optional user context, copying UTF-8 strings before return.
- * Flow follows named RequestAppToken, then context presence.
+ * Flow follows named RequestAppToken, defaulting to false (user acquisition).
  * Acquisition and HTTP timeouts follow managed SDK/client behavior, without an additional native deadline.
  * HTTPS redirects follow HTTP-client defaults and clear Authorization.
  * Normally completes exactly once on success or failure, possibly inline before this function returns.
@@ -356,8 +357,9 @@ IDWEB_API void IDWEB_CALLTYPE IdWebCallDownstreamApiAsync(
     IdWebDownstreamApiCompletionCallbackFunc completionCallback, void* nativeContext);
 
 /**
- * Submits an authenticated HTTPS call without user context, copying UTF-8 strings before return.
- * Uses configured application credentials; OBO selection fails without fallback.
+ * Submits an HTTPS call without user context, copying UTF-8 strings before return.
+ * Application acquisition requires RequestAppToken=true; user acquisition requires an existing OBO session.
+ * Services without scopes are anonymous and do not acquire a token.
  * HTTPS redirects and timeouts follow managed HTTP-client defaults; redirects clear Authorization.
  * Normally completes exactly once on success or failure, possibly inline.
  * @param input Required borrowed HTTP input with optional same-origin path/body overrides.
