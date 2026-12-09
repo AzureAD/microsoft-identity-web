@@ -1,1 +1,3 @@
 #nullable enable
+Microsoft.Identity.Web.Resource.MicrosoftIdentityJwtBearerHandler
+Microsoft.Identity.Web.Resource.MicrosoftIdentityJwtBearerHandler.MicrosoftIdentityJwtBearerHandler(Microsoft.Extensions.Options.IOptionsMonitor<Microsoft.AspNetCore.Authentication.JwtBearer.JwtBearerOptions!>! options, Microsoft.Extensions.Logging.ILoggerFactory! logger, System.Text.Encodings.Web.UrlEncoder! encoder, Microsoft.AspNetCore.Authentication.ISystemClock! clock, Microsoft.Identity.Web.IMergedOptionsStore! mergedOptions) -> void

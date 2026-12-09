@@ -140,6 +140,9 @@ namespace Microsoft.Identity.Web
             bool subscribeToJwtBearerMiddlewareDiagnosticsEvents)
         {
             builder.AddJwtBearer(jwtBearerScheme, configureJwtBearerOptions);
+            builder.Services.TryAddTransient<MicrosoftIdentityJwtBearerHandler>();
+            builder.Services.Configure<AuthenticationOptions>(options =>
+                options.SchemeMap[jwtBearerScheme].HandlerType = typeof(MicrosoftIdentityJwtBearerHandler));
             builder.Services.AddSingleton<IMergedOptionsStore, MergedOptionsStore>();
 
             builder.Services.AddHttpContextAccessor();
