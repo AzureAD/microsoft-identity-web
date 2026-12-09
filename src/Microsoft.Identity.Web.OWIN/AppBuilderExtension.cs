@@ -6,6 +6,7 @@ using System.Globalization;
 using System.Linq;
 using System.Security.Authentication;
 using System.Security.Claims;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -13,6 +14,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.Identity.Abstractions;
 using Microsoft.Identity.Client;
 using Microsoft.Identity.Web.OWIN;
+using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.IdentityModel.Validators;
@@ -80,10 +82,12 @@ namespace Microsoft.Identity.Web
                 SaveSigninToken = true,
             };
             tokenValidationParameters.EnableAadSigningKeyIssuerValidation();
+            var tokenProvider = new OpenIdConnectCachingSecurityTokenProvider(authority + "/.well-known/openid-configuration");
+            tokenValidationParameters.ConfigurationManager = tokenProvider._configManager;
 
             OAuthBearerAuthenticationOptions options = new()
             {
-                AccessTokenFormat = new JwtFormat(tokenValidationParameters, new OpenIdConnectCachingSecurityTokenProvider(authority + "/.well-known/openid-configuration"))
+                AccessTokenFormat = new JwtFormat(tokenValidationParameters, tokenProvider)
             };
 
             if (updateOptions != null)
@@ -258,7 +262,36 @@ namespace Microsoft.Identity.Web
 
             updateOptions?.Invoke(options);
 
+            options.TokenValidationParameters.EnableAadSigningKeyIssuerValidation();
+            var messageReceivedHandler = options.Notifications.MessageReceived;
+            options.Notifications.MessageReceived = async context =>
+            {
+                if (messageReceivedHandler != null)
+                {
+                    await messageReceivedHandler(context).ConfigureAwait(false);
+                }
+
+                context.Options.TokenValidationParameters.ConfigurationManager ??=
+                    context.Options.ConfigurationManager as BaseConfigurationManager
+                    ?? new ValidationConfigurationManager(context.Options.ConfigurationManager);
+            };
+
             return app.UseOpenIdConnectAuthentication(options);
+        }
+
+        private sealed class ValidationConfigurationManager : BaseConfigurationManager
+        {
+            private readonly IConfigurationManager<OpenIdConnectConfiguration> _configurationManager;
+
+            public ValidationConfigurationManager(IConfigurationManager<OpenIdConnectConfiguration> configurationManager)
+            {
+                _configurationManager = configurationManager;
+            }
+
+            public override async Task<BaseConfiguration> GetBaseConfigurationAsync(CancellationToken cancellationToken)
+                => await _configurationManager.GetConfigurationAsync(cancellationToken).ConfigureAwait(false);
+
+            public override void RequestRefresh() => _configurationManager.RequestRefresh();
         }
 
         /// <summary>
