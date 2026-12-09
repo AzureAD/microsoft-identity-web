@@ -12,6 +12,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Identity.Abstractions;
+using Microsoft.Identity.Client;
 using Microsoft.Identity.Web.TokenCacheProviders.InMemory;
 
 namespace Microsoft.Identity.Web.NativeAOT;
@@ -79,6 +80,7 @@ internal sealed class NativeEnvironment : IDisposable
             services.AddLogging(builder => builder.EnableRedaction()
                 .AddConfiguration(Configuration.GetSection("Logging"))
                 .AddProvider(new NativeSdkLoggerProvider(logging)));
+            services.AddSingleton<IMsalHttpClientFactory, NativeMsalHttpClientFactory>();
             services.AddTokenAcquisition(isTokenAcquisitionSingleton: false);
             services.AddSingleton<ICustomSignedAssertionProvider, NativeClientAssertionProvider>();
             services.AddHttpClient();

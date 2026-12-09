@@ -343,6 +343,10 @@ are still called anonymously. Hosts own Graph JSON serialization.
 
 Request and ordinary response bodies have no additional native-adapter size cap.
 Managed mTLS buffering remains limited to 1 MiB by the managed SDK.
+The native adapter borrows the managed process-wide mTLS client pool rather than
+disposing it when a configuration retires. Pooled mTLS clients follow the managed
+pool's eviction policy and otherwise remain until process exit. Ordinary HTTP
+clients continue to use the current configuration's HTTP client factory.
 
 OBO supports a caller-supplied signed client assertion for middle-tier
 authentication independently of the inbound user assertion being exchanged.

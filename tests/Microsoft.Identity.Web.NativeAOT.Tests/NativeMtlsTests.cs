@@ -22,6 +22,33 @@ namespace Microsoft.Identity.Web.NativeAOT.Tests;
 public sealed class NativeMtlsTests
 {
     [Fact]
+    public void RetiringEnvironmentDoesNotDisposeReplacementMtlsClient()
+    {
+        // Arrange
+        using var server = CreateTokenServer();
+        string encodedCertificate = NativeHeaderAcquisitionTests.CreateCertificate();
+        using NativeEnvironment retired = NativeHeaderAcquisitionTests.CreateEnvironment(encodedCertificate, server);
+        using NativeEnvironment replacement = NativeHeaderAcquisitionTests.CreateEnvironment(encodedCertificate, server);
+        using X509Certificate2 certificate = X509CertificateLoader.LoadPkcs12(
+            Convert.FromBase64String(encodedCertificate), null, X509KeyStorageFlags.EphemeralKeySet);
+        var retiredFactory = Assert.IsAssignableFrom<IMsalMtlsHttpClientFactory>(
+            retired.Services.GetRequiredService<IMsalHttpClientFactory>());
+        var replacementFactory = Assert.IsAssignableFrom<IMsalMtlsHttpClientFactory>(
+            replacement.Services.GetRequiredService<IMsalHttpClientFactory>());
+        HttpClient retiredClient = retiredFactory.GetHttpClient(certificate);
+        HttpClient replacementClient = replacementFactory.GetHttpClient(certificate);
+
+        // Act
+        retired.Dispose();
+
+        // Assert
+        retiredClient.CancelPendingRequests();
+        replacementClient.CancelPendingRequests();
+        Assert.Same(replacementClient, replacementFactory.GetHttpClient(certificate));
+        Assert.Same(retiredClient, replacementClient);
+    }
+
+    [Fact]
     public async Task BoundHeaderUsesManagedAcquisitionAndIndependentCertificateOwnershipAsync()
     {
         // Arrange
