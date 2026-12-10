@@ -1818,6 +1818,11 @@ namespace Microsoft.Identity.Web
                     builder.WithAuthority(authority);
                 }
 
+                if (mergedOptions.DisableInstanceDiscovery)
+                {
+                    builder.WithInstanceDiscovery(false);
+                }
+
                 // Configure credentials: agent CCAs use an assertion callback that chains
                 // to the blueprint CCA for Leg 1 (FMI token), while normal CCAs use the
                 // standard client credentials (certificate, secret, etc.).
