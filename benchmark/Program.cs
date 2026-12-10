@@ -13,14 +13,21 @@ namespace daemon_console
 {
     class Program
     {
-        static int Main(string[] args)
+        static async Task<int> Main(string[] args)
         {
+            if (args.SequenceEqual(["--validate-token-cache-strategies"]))
+            {
+                await TokenCacheStrategyBenchmarks.ValidateAllAsync();
+                return 0;
+            }
+
             // StepthroughValidateBenchmarks();
 #if DEBUG
             var benchmarkConfig = ManualConfig.Union(DefaultConfig.Instance, new DebugInProcessConfig()); // Allows debugging into benchmarks
 #else
             var benchmarkConfig = ManualConfig.Union(DefaultConfig.Instance, new BenchmarkConfig());
 #endif
+            benchmarkConfig.AddExporter(new TokenCacheStrategyExporter(), BenchmarkDotNet.Exporters.Json.JsonExporter.Full);
             Summary[] summaries = BenchmarkSwitcher.FromAssembly(typeof(Program).Assembly).Run(args, benchmarkConfig).ToArray();
             if (summaries.Length == 0)
             {
