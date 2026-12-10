@@ -18,6 +18,7 @@ internal static class NativeAuthorizationHeaderOperation
     internal static async Task<IntPtr> RunAsync(NativeAuthorizationHeaderRequest request, NativeEnvironment environment, IDisposable lease, NativeLogCallbacks logging)
     {
         IntPtr ownedResult = IntPtr.Zero;
+        IntPtr bindingCertificate = IntPtr.Zero;
         try
         {
             using (lease)
@@ -35,8 +36,13 @@ internal static class NativeAuthorizationHeaderOperation
                 {
                     AuthorizationHeaderInformation result = outcome.Result
                         ?? throw new InvalidOperationException("The SDK returned a successful header result without header information.");
+                    bindingCertificate = NativeBindingCertificate.Duplicate(result.BindingCertificate);
                     ownedResult = Allocate(200, request.CorrelationId, null, null, result.AuthorizationHeaderValue,
                         request.SessionKey, SerializeMetadata(result.Metadata), null);
+                    unsafe
+                    {
+                        ((NativeDownstreamAuthorizationHeaderResult*)ownedResult)->BindingCertificate = bindingCertificate;
+                    }
                 }
             }
 
@@ -49,6 +55,7 @@ internal static class NativeAuthorizationHeaderOperation
                 NativeMarshalling.FreeResult((NativeDownstreamAuthorizationHeaderResult*)ownedResult);
             }
 
+            NativeBindingCertificate.Free(bindingCertificate);
             logging.BoundaryFailure("Native header acquisition failed.");
             return Failure(error, request.CorrelationId);
         }
@@ -95,7 +102,18 @@ internal static class NativeAuthorizationHeaderOperation
     {
         if (callback == IntPtr.Zero)
         {
-            NativeMarshalling.FreeResult((NativeDownstreamAuthorizationHeaderResult*)result);
+            try
+            {
+                if (result != IntPtr.Zero)
+                {
+                    NativeBindingCertificate.Free(((NativeDownstreamAuthorizationHeaderResult*)result)->BindingCertificate);
+                }
+            }
+            finally
+            {
+                NativeMarshalling.FreeResult((NativeDownstreamAuthorizationHeaderResult*)result);
+            }
+
             throw new ArgumentException("A completion callback is required.");
         }
 

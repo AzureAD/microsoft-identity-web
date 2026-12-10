@@ -143,10 +143,12 @@ internal sealed class NativeAuthorizationHeaderRequest
                 environment.Services.GetRequiredService<IOptionsMonitor<DownstreamApiOptions>>().Get(_downstreamApiName));
         }
 
+        bool isTokenBinding = string.Equals(downstreamApiOptions.ProtocolScheme, "MTLS_POP", StringComparison.OrdinalIgnoreCase);
         if (!string.IsNullOrEmpty(downstreamApiOptions.ProtocolScheme)
-            && !string.Equals(downstreamApiOptions.ProtocolScheme, "Bearer", StringComparison.OrdinalIgnoreCase))
+            && !string.Equals(downstreamApiOptions.ProtocolScheme, "Bearer", StringComparison.OrdinalIgnoreCase)
+            && !isTokenBinding)
         {
-            throw new NotSupportedException("This header acquisition supports Bearer tokens only.");
+            throw new NotSupportedException("This acquisition supports Bearer and MTLS_POP tokens only.");
         }
 
         AcquireTokenOptions configured = downstreamApiOptions.AcquireTokenOptions;
@@ -190,6 +192,11 @@ internal sealed class NativeAuthorizationHeaderRequest
         bool app = downstreamApiOptions.RequestAppToken;
 
         bool anonymous = allowAnonymous && scopes.Length == 0;
+        if (isTokenBinding && (!app || anonymous))
+        {
+            throw new ArgumentException("MTLS_POP requires application token acquisition with nonempty scopes.");
+        }
+
         if ((!anonymous && scopes.Length == 0) || scopes.Any(string.IsNullOrWhiteSpace)
             || (!anonymous && app && (scopes.Length != 1 || !scopes[0].EndsWith("/.default", StringComparison.OrdinalIgnoreCase))))
         {
@@ -201,9 +208,25 @@ internal sealed class NativeAuthorizationHeaderRequest
             throw new ArgumentException("A user assertion is required for OBO.");
         }
 
-        if (options.ManagedIdentity is not null || options.PopPublicKey is not null || options.PopClaim is not null)
+        if (options.PopPublicKey is not null || options.PopClaim is not null)
         {
-            throw new NotSupportedException("Managed-identity and proof-of-possession acquisition are not enabled by this implementation.");
+            throw new NotSupportedException("Signed HTTP proof-of-possession acquisition is not enabled by this implementation.");
+        }
+
+        if (options.ManagedIdentity is not null && !isTokenBinding)
+        {
+            throw new NotSupportedException("Managed-identity acquisition requires MTLS_POP in this implementation.");
+        }
+
+        if (options.ManagedIdentity is not null &&
+            (_clientId is not null || _certificate is not null || _assertion is not null || _clientClaims is not null))
+        {
+            throw new ArgumentException("Managed identity cannot use confidential-client credential overrides.");
+        }
+
+        if (isTokenBinding && _assertion is not null)
+        {
+            throw new ArgumentException("A supplied client assertion alone cannot provide an MTLS_POP binding certificate.");
         }
 
         MicrosoftIdentityApplicationOptions identity = environment.Services
@@ -316,6 +339,13 @@ internal sealed class NativeAuthorizationHeaderRequest
                 acquisitionContext.DownstreamOptions,
                 acquisitionContext.User,
                 options.CancellationToken).ConfigureAwait(false);
+            if (result.Succeeded
+                && string.Equals(acquisitionContext.DownstreamOptions.ProtocolScheme, "MTLS_POP", StringComparison.OrdinalIgnoreCase)
+                && result.Result?.BindingCertificate?.HasPrivateKey != true)
+            {
+                throw new InvalidOperationException("The SDK did not return a private-key binding certificate for MTLS_POP.");
+            }
+
             SessionKey = options.LongRunningWebApiSessionKey;
             return result;
         }

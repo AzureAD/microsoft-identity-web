@@ -217,7 +217,7 @@ Unless qualified otherwise, the request fields below belong to `input.overrides`
 |---|---|
 | OBO | Supply an authenticated caller's compact JWT in `IdWebValidationResult.subjectToken`. Independently supply `overrides.signedClientAssertion` when the middle tier authenticates with a caller-signed client assertion. |
 | Long-running OBO | Start with a user assertion and `longRunningWebApiSessionKey`; `"AllocateForMe"` generates a key. Resume using the returned key without an assertion. |
-| Pure managed identity | Unavailable in this revision; `AcquireTokenOptions.ManagedIdentity` is rejected. Managed-identity-backed client assertions remain supported as credentials. |
+| Pure managed identity with mTLS PoP | Configure the named service's `ProtocolScheme: "MTLS_POP"` and `AcquireTokenOptions.ManagedIdentity`; set `UserAssignedClientId` for a user-assigned identity. Requires an IMDS v2-capable Azure VM/VMSS. |
 | Request-local client | Set `managedIdentityClientId` and exactly one of `managedIdentityBase64encodedCertificate` (base64 private-key container) or `signedClientAssertion`; optional `azureRegion`. |
 | Assertion FMI | JSON defaults use `ExtraParameters.IDWEB_FMI_PATH_FOR_CLIENT_ASSERTION`. `fmiPath` separately selects the acquired token's path. |
 
@@ -280,18 +280,51 @@ or raw refresh-token import/export.
 
 | Mode | Selection and ownership |
 |---|---|
-| Bearer | The only token/header mode enabled in this revision; omit `ProtocolScheme` or set it to `Bearer`. |
+| Bearer | Default token/header mode; omit `ProtocolScheme` or set it to `Bearer`. |
 | mTLS-bound token | Configure `ProtocolScheme = "MTLS_POP"` on the named service for application headers or HTTP. Requires an actual bound token and usable private-key certificate; no ordinary HTTP fallback. |
-| PoP-bound token | Unavailable in this revision; non-Bearer protocols, `PopPublicKey` and `PopClaim` are rejected. |
-| Certificate-only mTLS | Unavailable in this revision; `ProtocolScheme = "MTLS"` is rejected. |
+| Certificate-only mTLS / signed HTTP PoP | Not exposed by this native facade. |
 
 The native request ABI does not expose per-request protocol or PoP signing
 settings.
+
+For example, reuse the selected application's certificate credential with a
+named application-token service:
+
+```json
+{
+  "DownstreamApis": {
+    "BoundApi": {
+      "BaseUrl": "https://<api-host>/",
+      "Scopes": ["api://<resource-id>/.default"],
+      "RequestAppToken": true,
+      "ProtocolScheme": "MTLS_POP"
+    }
+  }
+}
+```
+
+Call the existing header or downstream exports with `"BoundApi"`; synchronous
+and asynchronous forms use the same acquisition path. Protocol selection is
+case-insensitive. mTLS PoP does not support user/OBO or anonymous acquisition.
+A caller-supplied signed assertion alone cannot supply its binding certificate.
+Request-local certificate overrides remain supported.
+
+Certificate credentials, pure managed identity (`AcquireTokenOptions.ManagedIdentity`)
+and federated `SignedAssertionFromManagedIdentity` credentials use the managed
+IdWeb/MSAL binding implementation. Managed identity and federation need the
+corresponding Azure identity/IMDS environment; local certificate configuration
+does not simulate those flows. Do not set confidential-client overrides on a
+pure managed-identity request.
 
 Windows `MTLS_POP` header results return a duplicated `PCCERT_CONTEXT`.
 It outlives the result and must be freed independently with
 `CertFreeCertificateContext` after TLS use. Other platforms return no native
 certificate context; use downstream exports for SDK-owned mTLS HTTP.
+For native-owned HTTP on Windows, present that same certificate during TLS and
+send the returned Authorization header; the header alone is insufficient.
+For Azure Key Vault, also configure the named service's
+`ExtraHeaderParameters: { "x-ms-tokenboundauth": "true" }` to request certificate
+presentation. Native-owned HTTP callers must add that header themselves.
 Certificate credentials can also use managed `UseBoundCredential` to authenticate
 at the token endpoint while acquiring a Bearer token.
 
@@ -310,6 +343,10 @@ are still called anonymously. Hosts own Graph JSON serialization.
 
 Request and ordinary response bodies have no additional native-adapter size cap.
 Managed mTLS buffering remains limited to 1 MiB by the managed SDK.
+The native adapter borrows the managed process-wide mTLS client pool rather than
+disposing it when a configuration retires. Pooled mTLS clients follow the managed
+pool's eviction policy and otherwise remain until process exit. Ordinary HTTP
+clients continue to use the current configuration's HTTP client factory.
 
 OBO supports a caller-supplied signed client assertion for middle-tier
 authentication independently of the inbound user assertion being exchanged.

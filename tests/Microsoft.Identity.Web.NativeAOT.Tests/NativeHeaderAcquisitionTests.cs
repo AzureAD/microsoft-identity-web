@@ -478,7 +478,11 @@ public sealed class NativeHeaderAcquisitionTests
                 },
                 "Anonymous": {"BaseUrl":"https://api.example.test/v1/","RelativePath":"public"},
                 "Unsupported": {"Scopes":["api://resource/.default"],"RequestAppToken":true,
-                  "BaseUrl":"https://api.example.test/","ProtocolScheme":"MTLS_POP"
+                  "BaseUrl":"https://api.example.test/","ProtocolScheme":"PoP"
+                },
+                "MtlsPop": {"Scopes":["api://resource/.default"],"RequestAppToken":true,
+                  "BaseUrl":"https://api.example.test/","ProtocolScheme":"mtls_pop",
+                  "ExtraHeaderParameters":{"x-ms-tokenboundauth":"true"}
                 }
               }
             }
@@ -653,7 +657,7 @@ public sealed class NativeHeaderAcquisitionTests
         }
     }
 
-    private static unsafe NativeAuthorizationHeaderRequest CreateRequest(string? scope, string? subject = null, string? tenant = null,
+    internal static unsafe NativeAuthorizationHeaderRequest CreateRequest(string? scope, string? subject = null, string? tenant = null,
         string? certificate = null, string? clientId = null, string? assertion = null, string? clientClaims = null,
         string? service = "Exact", string? claims = null, bool refresh = true, string? session = null)
     {

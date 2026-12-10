@@ -28,7 +28,7 @@ target_compile_features(IdWebNativeConsole PRIVATE cxx_std_17)
 target_include_directories(IdWebNativeConsole PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/../../../src/Microsoft.Identity.Web.NativeAOT/include")
 if(WIN32)
-    target_link_libraries(IdWebNativeConsole PRIVATE IdWebNative)
+    target_link_libraries(IdWebNativeConsole PRIVATE IdWebNative crypt32)
 else()
     # Native AOT libraries lack a SONAME and may lack the lib prefix; link by exact filename.
     target_link_directories(IdWebNativeConsole PRIVATE "$<TARGET_FILE_DIR:IdWebNative>")

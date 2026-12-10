@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -17,7 +18,7 @@ namespace Microsoft.Identity.Web.NativeAOT.Tests;
 public sealed class NativeHeaderLifetimeTests
 {
     [Fact]
-    public void ReconfigurationRetainsAdmittedEnvironmentUntilLastLease()
+    public async Task ReconfigurationRetainsAdmittedEnvironmentUntilLastLeaseAsync()
     {
         // Arrange
         var runtime = new NativeRuntime(new NativeLogCallbacks());
@@ -33,22 +34,11 @@ public sealed class NativeHeaderLifetimeTests
         lease.Dispose();
         lease.Dispose();
         Assert.False(original.TryRetain());
-        Assert.True(SpinWait.SpinUntil(() =>
-        {
-            try
-            {
-                original.Services.GetRequiredService<IConfiguration>();
-                return false;
-            }
-            catch (ObjectDisposedException)
-            {
-                return true;
-            }
-        }, TimeSpan.FromSeconds(5)));
+        await WaitForDisposalAsync(original);
     }
 
     [Fact]
-    public void ConcurrentLeaseDisposalDoesNotReleaseAnotherRequestsEnvironment()
+    public async Task ConcurrentLeaseDisposalDoesNotReleaseAnotherRequestsEnvironmentAsync()
     {
         // Arrange
         var runtime = new NativeRuntime(new NativeLogCallbacks());
@@ -63,7 +53,7 @@ public sealed class NativeHeaderLifetimeTests
         // Assert
         Assert.NotNull(original.Services.GetRequiredService<IConfiguration>());
         last.Dispose();
-        Assert.True(SpinWait.SpinUntil(() => IsDisposed(original), TimeSpan.FromSeconds(5)));
+        await WaitForDisposalAsync(original);
     }
 
     [Fact]
@@ -112,9 +102,21 @@ public sealed class NativeHeaderLifetimeTests
         await Task.WhenAll(readers.Append(writer)).WaitAsync(TimeSpan.FromSeconds(30));
 
         // Assert
-        Assert.True(SpinWait.SpinUntil(() => retired.All(IsDisposed), TimeSpan.FromSeconds(5)));
+        await WaitForDisposalAsync(retired.ToArray());
         using IDisposable current = runtime.Acquire(out NativeEnvironment selected);
         Assert.NotNull(selected.Services.GetRequiredService<IConfiguration>());
+    }
+
+    private static async Task WaitForDisposalAsync(params NativeEnvironment[] environments)
+    {
+        var elapsed = Stopwatch.StartNew();
+        while (!environments.All(IsDisposed) && elapsed.Elapsed < TimeSpan.FromSeconds(5))
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(10));
+        }
+
+        Assert.All(environments, environment =>
+            Assert.True(IsDisposed(environment), "The retired environment was not disposed within five seconds."));
     }
 
     private static bool IsDisposed(NativeEnvironment environment)
