@@ -637,12 +637,18 @@ namespace Microsoft.Identity.Web
                             "Failed to acquire bound authorization header for mTLS PoP.");
                     }
 
+                    string? boundHeader = boundResult.Result?.AuthorizationHeaderValue;
+                    var boundCertificate = boundResult.Result?.BindingCertificate;
+
+                    // Preserve legacy dispatch even for an empty result, but do not propagate its session key.
                     return new AuthArtifacts(
-                        authHeader: boundResult.Result?.AuthorizationHeaderValue!,
-                        bindingCertificate: boundResult.Result?.BindingCertificate,
+                        authHeader: boundHeader,
+                        bindingCertificate: boundCertificate,
                         loaderParameters: null,
                         credentialDescription: null,
-                        generatedSessionKey: GetGeneratedSessionKey(allocateSessionKey, downstreamApiOptions.AcquireTokenOptions));
+                        generatedSessionKey: string.IsNullOrEmpty(boundHeader) && boundCertificate is null
+                            ? null
+                            : GetGeneratedSessionKey(allocateSessionKey, downstreamApiOptions.AcquireTokenOptions));
                 }
 
                 // Pure mTLS: client certificate only, no bearer header.

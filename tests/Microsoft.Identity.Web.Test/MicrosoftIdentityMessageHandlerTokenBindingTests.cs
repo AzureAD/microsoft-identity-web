@@ -776,6 +776,72 @@ namespace Microsoft.Identity.Web.Test
         }
 
         [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task SendAsync_LongRunningSessionKey_LegacyBoundEmptyArtifactsDoNotPublishOrCarryKey(bool callerOwned)
+        {
+            // Arrange
+            string auto = AcquireTokenOptions.LongRunningWebApiSessionKeyAuto;
+            var options = new MicrosoftIdentityMessageHandlerOptions { Scopes = { "scope" }, ProtocolScheme = "MTLS_POP" };
+            options.AcquireTokenOptions.LongRunningWebApiSessionKey = auto;
+            var provider = Substitute.For<IAuthorizationHeaderProvider, IBoundAuthorizationHeaderProvider>();
+            var acquisitionKeys = new List<string?>();
+            var transportKeys = new List<string?>();
+            var transportHeaders = new List<string?>();
+            ((IBoundAuthorizationHeaderProvider)provider).CreateBoundAuthorizationHeaderAsync(
+                    Arg.Any<DownstreamApiOptions>(), Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>())
+                .Returns(call =>
+                {
+                    var acquireOptions = call.ArgAt<DownstreamApiOptions>(0).AcquireTokenOptions;
+                    acquisitionKeys.Add(acquireOptions.LongRunningWebApiSessionKey);
+                    var information = new AuthorizationHeaderInformation();
+                    if (acquisitionKeys.Count == 1)
+                    {
+                        acquireOptions.LongRunningWebApiSessionKey = "unused-session";
+                    }
+                    else
+                    {
+                        information.AuthorizationHeaderValue = "Bearer retry-token";
+                    }
+
+                    return new OperationResult<AuthorizationHeaderInformation, AuthorizationHeaderError>(information);
+                });
+            using var handler = new MicrosoftIdentityMessageHandler(provider, callerOwned ? null : options, _mockLogger)
+            {
+                InnerHandler = new CapturingTestHandler(sent =>
+                {
+                    transportKeys.Add(options.AcquireTokenOptions.LongRunningWebApiSessionKey);
+                    transportHeaders.Add(sent.Headers.Authorization?.ToString());
+                    if (transportKeys.Count == 1)
+                    {
+                        var challenge = new HttpResponseMessage(HttpStatusCode.Unauthorized);
+                        challenge.Headers.TryAddWithoutValidation(
+                            "WWW-Authenticate", "Bearer error=\"insufficient_claims\", claims=\"eyJhY2Nlc3NfdG9rZW4iOnt9fQ==\"");
+                        return challenge;
+                    }
+
+                    return new HttpResponseMessage(HttpStatusCode.OK);
+                }),
+            };
+            using var invoker = new HttpMessageInvoker(handler);
+            using var request = new HttpRequestMessage(HttpMethod.Get, "https://api.example.com/data");
+            if (callerOwned)
+            {
+                request.WithAuthenticationOptions(options);
+            }
+
+            // Act
+            using var response = await invoker.SendAsync(request, CancellationToken.None);
+
+            // Assert
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal(new[] { null, "Bearer retry-token" }, transportHeaders);
+            Assert.Equal(new[] { auto, auto }, transportKeys);
+            Assert.Equal(new[] { auto, auto }, acquisitionKeys);
+            Assert.Equal(auto, options.AcquireTokenOptions.LongRunningWebApiSessionKey);
+        }
+
+        [Theory]
         [InlineData(null, "provider-replacement")]
         [InlineData("explicit-key", "provider-replacement")]
         [InlineData("auto", null)]
