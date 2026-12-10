@@ -46,6 +46,12 @@ namespace Microsoft.Identity.Web
     /// with the requested claims and retry the request. This is particularly useful for Conditional Access
     /// scenarios where additional claims are required.
     /// </para>
+    /// <para>
+    /// To reuse an automatically allocated long-running on-behalf-of session, set
+    /// <see cref="AcquireTokenOptions.LongRunningWebApiSessionKey"/> to
+    /// <see cref="AcquireTokenOptions.LongRunningWebApiSessionKeyAuto"/> on caller-owned per-request options.
+    /// Successful acquisition writes the generated key back to those options, not to shared handler defaults.
+    /// </para>
     /// </remarks>
     ///
     /// <example>
@@ -418,7 +424,8 @@ namespace Microsoft.Identity.Web
             HttpRequestMessage request, CancellationToken cancellationToken)
         {
             // Get per-request options or use default
-            var options = request.GetAuthenticationOptions() ?? _defaultOptions;
+            var requestOptions = request.GetAuthenticationOptions();
+            var options = requestOptions ?? _defaultOptions;
 
             if (options == null)
             {
@@ -436,8 +443,15 @@ namespace Microsoft.Identity.Web
                     "Authentication scopes must be configured in the options.Scopes property.");
             }
 
+            var callerAcquireTokenOptions = requestOptions?.AcquireTokenOptions;
+            if (ReferenceEquals(callerAcquireTokenOptions, _defaultOptions?.AcquireTokenOptions))
+            {
+                callerAcquireTokenOptions = null;
+            }
+
             // Send the request with authentication (handles cert-failure retry internally for mTLS scenarios).
-            var response = await SendWithCertRetryAsync(request, options, scopes, cancellationToken).ConfigureAwait(false);
+            var (response, generatedSessionKey) = await SendWithCertRetryAsync(
+                request, options, scopes, callerAcquireTokenOptions, cancellationToken).ConfigureAwait(false);
 
             // Handle WWW-Authenticate challenge if present
             if (response.StatusCode == HttpStatusCode.Unauthorized)
@@ -463,12 +477,18 @@ namespace Microsoft.Identity.Web
 
                     // Create a new options instance with the challenge claims
                     var challengeOptions = CreateOptionsWithChallengeClaims(options, challengeClaims);
+                    if (generatedSessionKey is not null)
+                    {
+                        // Reuse the session for this send even when the original options came from shared defaults.
+                        challengeOptions.AcquireTokenOptions.LongRunningWebApiSessionKey = generatedSessionKey;
+                    }
 
                     // Clone the original request for retry
                     using var retryRequest = await CloneHttpRequestMessageAsync(request, cancellationToken).ConfigureAwait(false);
 
                     // Attempt to get a new token with the challenge claims.
-                    var retryResponse = await SendWithCertRetryAsync(retryRequest, challengeOptions, scopes, cancellationToken).ConfigureAwait(false);
+                    var (retryResponse, _) = await SendWithCertRetryAsync(
+                        retryRequest, challengeOptions, scopes, callerAcquireTokenOptions, cancellationToken).ConfigureAwait(false);
 
                     // Log information about the retry response
                     if (retryResponse.StatusCode == HttpStatusCode.Unauthorized)
@@ -512,12 +532,14 @@ namespace Microsoft.Identity.Web
                 string? authHeader,
                 X509Certificate2? bindingCertificate,
                 CredentialSourceLoaderParameters? loaderParameters,
-                CredentialDescription? credentialDescription)
+                CredentialDescription? credentialDescription,
+                string? generatedSessionKey = null)
             {
                 AuthHeader = authHeader;
                 BindingCertificate = bindingCertificate;
                 LoaderParameters = loaderParameters;
                 CredentialDescription = credentialDescription;
+                GeneratedSessionKey = generatedSessionKey;
             }
 
             public string? AuthHeader { get; }
@@ -527,6 +549,8 @@ namespace Microsoft.Identity.Web
             public CredentialSourceLoaderParameters? LoaderParameters { get; }
 
             public CredentialDescription? CredentialDescription { get; }
+
+            public string? GeneratedSessionKey { get; }
         }
 
         /// <summary>
@@ -556,6 +580,7 @@ namespace Microsoft.Identity.Web
                 }
                 acquisitionOptions.AcquireTokenOptions.SetHttpRequestMessage(request);
                 options = acquisitionOptions;
+                bool allocateSessionKey = options.AcquireTokenOptions.LongRunningWebApiSessionKey == AcquireTokenOptions.LongRunningWebApiSessionKeyAuto;
 
                 // Pure mTLS uses the credential loader below. Token-bearing protocols can supply binding
                 // metadata through the rich provider without using the native mTLS PoP scheme name.
@@ -594,7 +619,8 @@ namespace Microsoft.Identity.Web
                         authHeader: headerInformation.AuthorizationHeaderValue,
                         bindingCertificate: headerInformation.BindingCertificate,
                         loaderParameters: null,
-                        credentialDescription: null);
+                        credentialDescription: null,
+                        generatedSessionKey: GetGeneratedSessionKey(allocateSessionKey, downstreamApiOptions.AcquireTokenOptions));
                 }
 
                 // for backwards compatibility.
@@ -615,7 +641,8 @@ namespace Microsoft.Identity.Web
                         authHeader: boundResult.Result?.AuthorizationHeaderValue!,
                         bindingCertificate: boundResult.Result?.BindingCertificate,
                         loaderParameters: null,
-                        credentialDescription: null);
+                        credentialDescription: null,
+                        generatedSessionKey: GetGeneratedSessionKey(allocateSessionKey, downstreamApiOptions.AcquireTokenOptions));
                 }
 
                 // Pure mTLS: client certificate only, no bearer header.
@@ -658,7 +685,8 @@ namespace Microsoft.Identity.Web
                     authHeader: authHeader,
                     bindingCertificate: null,
                     loaderParameters: null,
-                    credentialDescription: null);
+                    credentialDescription: null,
+                    generatedSessionKey: GetGeneratedSessionKey(allocateSessionKey, options.AcquireTokenOptions));
             }
             catch (Exception ex) when (ex is not MicrosoftIdentityAuthenticationException)
             {
@@ -666,6 +694,14 @@ namespace Microsoft.Identity.Web
                 _logger?.LogError(ex, message);
                 throw new MicrosoftIdentityAuthenticationException(message, ex);
             }
+        }
+
+        private static string? GetGeneratedSessionKey(bool allocateSessionKey, AcquireTokenOptions? acquireTokenOptions)
+        {
+            string? key = acquireTokenOptions?.LongRunningWebApiSessionKey;
+            return allocateSessionKey && !string.IsNullOrWhiteSpace(key) && key != AcquireTokenOptions.LongRunningWebApiSessionKeyAuto
+                ? key
+                : null;
         }
 
         /// <summary>
@@ -736,8 +772,9 @@ namespace Microsoft.Identity.Web
         /// <param name="request">The HTTP request message.</param>
         /// <param name="options">The authentication options to use.</param>
         /// <param name="scopes">The scopes for token acquisition.</param>
+        /// <param name="callerAcquireTokenOptions">The caller's per-request options, if not shared with handler defaults.</param>
         /// <param name="cancellationToken">A cancellation token to cancel operation.</param>
-        /// <returns>The HTTP response message.</returns>
+        /// <returns>The HTTP response message and the generated session key, if any.</returns>
         /// <exception cref="MicrosoftIdentityAuthenticationException">Thrown when token acquisition fails.</exception>
         /// <remarks>
         /// <para>
@@ -754,10 +791,11 @@ namespace Microsoft.Identity.Web
         /// orchestrated by <see cref="SendAsync"/>).
         /// </para>
         /// </remarks>
-        private async Task<HttpResponseMessage> SendWithCertRetryAsync(
+        private async Task<(HttpResponseMessage Response, string? GeneratedSessionKey)> SendWithCertRetryAsync(
             HttpRequestMessage request,
             MicrosoftIdentityMessageHandlerOptions options,
             IList<string> scopes,
+            AcquireTokenOptions? callerAcquireTokenOptions,
             CancellationToken cancellationToken)
         {
             const int MaxAttempts = 2;
@@ -770,6 +808,12 @@ namespace Microsoft.Identity.Web
                 {
                     var artifacts = await AcquireAuthArtifactsAsync(currentRequest, options, scopes, cancellationToken).ConfigureAwait(false);
 
+                    if (artifacts.GeneratedSessionKey is string sessionKey
+                        && callerAcquireTokenOptions?.LongRunningWebApiSessionKey == AcquireTokenOptions.LongRunningWebApiSessionKeyAuto)
+                    {
+                        callerAcquireTokenOptions.LongRunningWebApiSessionKey = sessionKey;
+                    }
+
                     var response = await SendOnceAsync(currentRequest, scopes, artifacts, cancellationToken).ConfigureAwait(false);
 
                     // Cert-usage notifications and the cert-failure retry policy only apply to pure mTLS,
@@ -778,7 +822,7 @@ namespace Microsoft.Identity.Web
                         || artifacts.CredentialDescription is null
                         || artifacts.BindingCertificate is null)
                     {
-                        return response;
+                        return (response, artifacts.GeneratedSessionKey);
                     }
 
                     if (response.IsSuccessStatusCode)
@@ -789,7 +833,7 @@ namespace Microsoft.Identity.Web
                             artifacts.BindingCertificate,
                             true,
                             null);
-                        return response;
+                        return (response, null);
                     }
 
                     if (!_authenticationRetryPolicy.ShouldRetry(
@@ -801,7 +845,7 @@ namespace Microsoft.Identity.Web
                             Response = response
                         }))
                     {
-                        return response;
+                        return (response, null);
                     }
 
                     // Auth-related failure: notify so the credentials provider can rotate the certificate.
@@ -815,7 +859,7 @@ namespace Microsoft.Identity.Web
                     if (attempt == MaxAttempts)
                     {
                         // Bounded loop exhausted: surface the failed response to the caller.
-                        return response;
+                        return (response, null);
                     }
 
                     // Retry: discard the failed response and resend with a fresh clone, since the
