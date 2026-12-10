@@ -66,6 +66,24 @@ A client secret is a password-like string that your application sends to Microso
 
 ## Configuration
 
+### Compatibility with MSAL client-secret deprecation
+
+MSAL.NET's warning-only deprecation of `ConfidentialClientApplicationBuilder.WithClientSecret`
+and `ConfidentialClientApplicationOptions.ClientSecret` does not remove client-secret
+authentication. Existing Identity.Web configurations using either the legacy
+`AzureAd:ClientSecret` setting or a secret-backed `ClientCredentials` entry continue
+to work. JSON and other configuration files do not receive compiler deprecation warnings.
+
+Identity.Web narrowly suppresses the MSAL warnings in its compatibility adapter;
+it does not disable warnings-as-errors for applications. Direct calls to the deprecated
+MSAL APIs can still produce `CS0618` errors in application builds that treat warnings as errors.
+
+For migration, replace the secret with a [certificate credential](./certificates.md)
+or a supported [federated credential](./certificateless.md). First configure the
+certificate or federation trust on the application registration and provision access
+to the new credential. Verify token acquisition with the new credential before
+removing the secret; changing an API call or configuration value alone does not establish trust.
+
 ### JSON Configuration (appsettings.json)
 
 ```json

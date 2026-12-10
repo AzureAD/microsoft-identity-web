@@ -89,7 +89,9 @@ namespace Microsoft.Identity.Web
                         var options = new ConfidentialClientApplicationOptions
                         {
                             ClientId = AppServicesAuthenticationInformation.ClientId,
+#pragma warning disable CS0618 // App Service supplies this credential; preserve existing Easy Auth configuration.
                             ClientSecret = AppServicesAuthenticationInformation.ClientSecret,
+#pragma warning restore CS0618
                             Instance = AppServicesAuthenticationInformation.Issuer,
                         };
                         _application = ConfidentialClientApplicationBuilder.CreateWithApplicationOptions(options)

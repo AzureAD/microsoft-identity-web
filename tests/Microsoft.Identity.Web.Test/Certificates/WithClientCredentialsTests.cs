@@ -4,13 +4,17 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Security.Cryptography.X509Certificates;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Identity.Abstractions;
 using Microsoft.Identity.Client;
 using Microsoft.Identity.Web.Test.Common;
+using Microsoft.Identity.Web.Test.Common.Mocks;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
 using Xunit;
@@ -19,6 +23,53 @@ namespace Microsoft.Identity.Web.Test.Certificates
 {
     public class WithClientCredentialsTests
     {
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task SecretConfiguration_PreservesTokenRequestAndCacheAsync(bool useLegacySecret)
+        {
+            // Arrange
+            string json = useLegacySecret
+                ? """{"ClientSecret":"test-only-secret"}"""
+                : """{"ClientCredentials":[{"SourceType":"ClientSecret","ClientSecret":"test-only-secret"}]}""";
+            using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));
+            IConfiguration configuration = new ConfigurationBuilder().AddJsonStream(stream).Build();
+            var identityOptions = configuration.Get<MicrosoftIdentityOptions>()!;
+            var mergedOptions = new MergedOptions();
+            MergedOptions.UpdateMergedOptionsFromMicrosoftIdentityOptions(identityOptions, mergedOptions);
+
+            var loader = Substitute.For<ICredentialsLoader>();
+            loader.LoadCredentialsIfNeededAsync(Arg.Any<CredentialDescription>(), Arg.Any<CredentialSourceLoaderParameters>())
+                .Returns(Task.CompletedTask);
+            var provider = new CredentialsProvider(Substitute.For<ILogger<CredentialsProvider>>(), loader, [], null);
+            using var http = new MockHttpClientFactory();
+            var handler = MockHttpCreator.CreateClientCredentialTokenHandler();
+            handler.ExpectedPostData = new Dictionary<string, string>
+            {
+                ["grant_type"] = "client_credentials",
+                ["client_secret"] = "test-only-secret",
+            };
+            http.AddMockHandler(handler);
+            var builder = ConfidentialClientApplicationBuilder.Create(Guid.NewGuid().ToString())
+                .WithAuthority("https://login.microsoftonline.com/10c419d4-4a50-45b2-aa4e-919fb84df24f")
+                .WithInstanceDiscovery(false)
+                .WithHttpClientFactory(http);
+
+            // Act
+            await builder.WithClientCredentialsAsync(mergedOptions, provider, null, isTokenBinding: false);
+            var application = builder.Build();
+            string[] scopes = ["https://graph.microsoft.com/.default"];
+            var first = await application.AcquireTokenForClient(scopes).ExecuteAsync();
+            var second = await application.AcquireTokenForClient(scopes).ExecuteAsync();
+
+            // Assert
+            Assert.Equal("test-only-secret", application.AppConfig.ClientSecret);
+            Assert.Equal(TokenSource.IdentityProvider, first.AuthenticationResultMetadata.TokenSource);
+            Assert.Equal(TokenSource.Cache, second.AuthenticationResultMetadata.TokenSource);
+            Assert.Equal(first.AccessToken, second.AccessToken);
+            Assert.False(handler.ActualRequestPostData.ContainsKey("client_assertion"));
+        }
+
         [Fact]
         public async Task FicFails_CertificateFallbackAsync()
         {

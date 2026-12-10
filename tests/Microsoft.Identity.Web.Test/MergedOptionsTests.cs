@@ -6,12 +6,37 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Identity.Abstractions;
+using Microsoft.Identity.Client;
 using Xunit;
 
 namespace Microsoft.Identity.Web.Test
 {
     public class MergedOptionsTests
     {
+        [Theory]
+        [InlineData(null)]
+        [InlineData("existing-secret")]
+        public void ConfidentialClientApplicationOptions_ClientSecretRoundTrip_PreservesPrecedence(string? existingSecret)
+        {
+            // Arrange
+            var options = new ConfidentialClientApplicationOptions();
+#pragma warning disable CS0618 // Intentionally exercise legacy MSAL options.
+            options.ClientSecret = "test-only-secret";
+#pragma warning restore CS0618
+            var mergedOptions = new MergedOptions { ClientSecret = existingSecret };
+
+            // Act
+            MergedOptions.UpdateMergedOptionsFromConfidentialClientApplicationOptions(options, mergedOptions);
+            var roundTrippedOptions = mergedOptions.ConfidentialClientApplicationOptions;
+
+            // Assert
+            string expectedSecret = existingSecret ?? "test-only-secret";
+            Assert.Equal(expectedSecret, mergedOptions.ClientSecret);
+#pragma warning disable CS0618 // Intentionally verify the legacy MSAL options round trip.
+            Assert.Equal(expectedSecret, roundTrippedOptions.ClientSecret);
+#pragma warning restore CS0618
+        }
+
         // application options
         private readonly string _appOptionsAuthority = "microsoftIdentityApplicationOptionsAuthority";
         private readonly string _appOptionsAzureRegion = "microsoftIdentityApplicationOptionsAzureRegion";
@@ -345,7 +370,9 @@ namespace Microsoft.Identity.Web.Test
             {
                 Assert.NotNull(results[i]);
                 Assert.Equal("test-client-id", results[i].ClientId);
+#pragma warning disable CS0618 // Intentionally verify the legacy MSAL options round trip.
                 Assert.Equal("test-client-secret", results[i].ClientSecret);
+#pragma warning restore CS0618
                 Assert.Equal("test-tenant-id", results[i].TenantId);
             }
         }

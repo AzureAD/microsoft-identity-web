@@ -33,6 +33,7 @@ namespace Microsoft.Identity.Web.Tests
             mockHttpClient.AddMockHandler(MockHttpCreator.CreateClientCredentialTokenHandler());
             mockHttpClient.AddMockHandler(MockHttpCreator.CreateClientCredentialTokenHandler());
 
+#pragma warning disable CS0618 // Intentionally retain the secret-based test credential.
             var confidentialApp = ConfidentialClientApplicationBuilder
                            .Create(TestConstants.ClientId)
                            .WithAuthority(TestConstants.AuthorityCommonTenant)
@@ -40,6 +41,7 @@ namespace Microsoft.Identity.Web.Tests
                            .WithInstanceDiscovery(false)
                            .WithClientSecret(TestConstants.ClientSecret)
                            .Build();
+#pragma warning restore CS0618
 
             AcquireTokenForClientParameterBuilder builder = confidentialApp.AcquireTokenForClient(new string[] { "scope" });
 
@@ -82,6 +84,7 @@ namespace Microsoft.Identity.Web.Tests
                 System.Net.Http.HttpMethod.Post,
                 new Dictionary<string, string>() { { "x-ms-user", "username" } }));
 
+#pragma warning disable CS0618 // Intentionally retain the secret-based test credential.
             var confidentialApp = ConfidentialClientApplicationBuilder
                            .Create(TestConstants.ClientId)
                            .WithAuthority(TestConstants.AuthorityCommonTenant)
@@ -89,6 +92,7 @@ namespace Microsoft.Identity.Web.Tests
                            .WithInstanceDiscovery(false)
                            .WithClientSecret(TestConstants.ClientSecret)
                            .Build();
+#pragma warning restore CS0618
 
             AcquireTokenByUsernameAndPasswordConfidentialParameterBuilder builder = ((IByUsernameAndPassword)confidentialApp)
                 .AcquireTokenByUsernamePassword(new string[] { "scope" }, "username", "something");
@@ -137,6 +141,7 @@ namespace Microsoft.Identity.Web.Tests
             using MockHttpClientFactory mockHttpClient = new();
             mockHttpClient.AddMockHandler(MockHttpCreator.CreateClientCredentialTokenHandler());
 
+#pragma warning disable CS0618 // Intentionally retain the secret-based test credential.
             var confidentialApp = ConfidentialClientApplicationBuilder
                    .Create(TestConstants.ClientId)
                    .WithAuthority(TestConstants.AuthorityCommonTenant)
@@ -145,6 +150,7 @@ namespace Microsoft.Identity.Web.Tests
                    .WithClientSecret(TestConstants.ClientSecret)
                    .WithExperimentalFeatures(true)
                    .Build();
+#pragma warning restore CS0618
 
             var userAssertion = new UserAssertion("user-assertion-token");
             AcquireTokenOnBehalfOfParameterBuilder builder = confidentialApp

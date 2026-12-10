@@ -92,7 +92,9 @@ namespace Microsoft.Identity.Web
 
                     return builder.WithCertificate(credential.Certificate);
                 case CredentialType.Secret:
+#pragma warning disable CS0618 // Preserve existing secret credentials while applications migrate to certificates or federation.
                     return builder.WithClientSecret(credential.ClientSecret);
+#pragma warning restore CS0618
                 default:
                     throw new NotImplementedException();
 
