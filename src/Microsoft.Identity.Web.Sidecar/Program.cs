@@ -4,16 +4,20 @@
 using System.Diagnostics.CodeAnalysis;
 using System.IdentityModel.Tokens.Jwt;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Options;
 using Microsoft.Identity.Web.Sidecar.Configuration;
 using Microsoft.Identity.Web.Sidecar.Endpoints;
 using Microsoft.Identity.Web.Sidecar.Pop;
+using Microsoft.Identity.Web.TokenCacheProviders;
+using Microsoft.Identity.Web.TokenCacheProviders.InMemory;
 using Microsoft.IdentityModel.JsonWebTokens;
 
 namespace Microsoft.Identity.Web.Sidecar;
 
 public class Program
 {
+    internal const string TokenAcquisitionRateLimitPolicy = "TokenAcquisition";
 
     // Adding these the time to merge Andy's PR. Then will do the work to remove reflexion usage
 #pragma warning disable IL2123 // RequiresUnreferencedCodeAttribute cannot be placed on entry point
@@ -39,6 +43,12 @@ public class Program
             .EnableTokenAcquisitionToCallDownstreamApi()
             .AddInMemoryTokenCaches();
 
+        builder.Services.AddSingleton<SidecarTokenCache>();
+        builder.Services.AddSingleton<IMsalTokenCacheProvider>(services =>
+            new MsalMemoryTokenCacheProvider(
+                services.GetRequiredService<SidecarTokenCache>(),
+                services.GetRequiredService<IOptions<MsalMemoryTokenCacheOptions>>()));
+
         authenticationBuilder.AddInboundShrPop();
 
         // Default Bearer to ACL-based authorization while preserving an explicit AzureAd setting.
@@ -52,7 +62,23 @@ public class Program
         builder.Services.AddAgentIdentities()
                .AddDownstreamApis(builder.Configuration.GetSection("DownstreamApis"));
 
-        builder.Services.Configure<SidecarOptions>(builder.Configuration.GetSection("Sidecar"));
+        builder.Services.AddOptions<SidecarOptions>()
+            .Bind(builder.Configuration.GetSection("Sidecar"))
+            .Validate(options => options.TokenCacheSizeLimitBytes > 0, "TokenCacheSizeLimitBytes must be positive.")
+            .Validate(options => options.TokenAcquisitionPermitLimit > 0, "TokenAcquisitionPermitLimit must be positive.")
+            .ValidateOnStart();
+
+        builder.Services.AddRateLimiter(options =>
+        {
+            options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+            options.AddFixedWindowLimiter(TokenAcquisitionRateLimitPolicy, limiter =>
+            {
+                limiter.PermitLimit = builder.Configuration.GetValue(
+                    "Sidecar:TokenAcquisitionPermitLimit", new SidecarOptions().TokenAcquisitionPermitLimit);
+                limiter.Window = TimeSpan.FromSeconds(1);
+                limiter.QueueLimit = 0;
+            });
+        });
 
         builder.Services.ConfigureHttpClientDefaults(http =>
             http.ConfigurePrimaryHttpMessageHandler(serviceProvider =>
@@ -85,6 +111,7 @@ public class Program
         // Register auth explicitly so it runs after the loopback check.
         app.UseAuthentication();
         app.UseAuthorization();
+        app.UseRateLimiter();
 
         // Single endpoint for both liveness and readiness
         // as no checks are performed as part of startup.

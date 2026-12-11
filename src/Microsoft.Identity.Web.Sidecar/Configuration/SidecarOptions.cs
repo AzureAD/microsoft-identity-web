@@ -10,6 +10,18 @@ namespace Microsoft.Identity.Web.Sidecar.Configuration;
 public class SidecarOptions
 {
     /// <summary>
+    /// Gets or sets the maximum serialized token-cache size in bytes. Defaults to 64 MiB.
+    /// Must be greater than zero.
+    /// </summary>
+    public long TokenCacheSizeLimitBytes { get; set; } = 64 * 1024 * 1024;
+
+    /// <summary>
+    /// Gets or sets the process-wide token-acquisition request limit per second.
+    /// Defaults to 1000. Must be greater than zero.
+    /// </summary>
+    public int TokenAcquisitionPermitLimit { get; set; } = 1000;
+
+    /// <summary>
     /// Per-route gating for caller-supplied <c>optionsOverride.*</c> query
     /// parameters. When the corresponding flag is <c>false</c>, any
     /// <c>optionsOverride.*</c> parameters supplied by the caller are

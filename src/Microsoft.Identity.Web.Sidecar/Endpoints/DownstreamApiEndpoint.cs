@@ -35,9 +35,11 @@ public static class DownstreamApiEndpoint
                     httpContext, apiName, requestParameters, optionsOverride, downstreamApi, optionsMonitor,
                     sidecarOptions.Value.AllowOverrides.CallDownstreamApi, AuthenticatedRouteName, logger, cancellationToken)).
             WithName(AuthenticatedRouteName).
+            RequireRateLimiting(Program.TokenAcquisitionRateLimitPolicy).
             RequireAuthorization().
             ProducesProblem(StatusCodes.Status400BadRequest).
             ProducesProblem(StatusCodes.Status401Unauthorized).
+            Produces(StatusCodes.Status429TooManyRequests).
             WithSummary("Invoke a configured downstream API through the sidecar using the authenticated identity.").
             WithDescription(
                 "Override downstream call options using dotted query parameters prefixed with 'optionsOverride.'. " +
@@ -63,9 +65,11 @@ public static class DownstreamApiEndpoint
                     httpContext, apiName, requestParameters, optionsOverride, downstreamApi, optionsMonitor,
                     sidecarOptions.Value.AllowOverrides.CallDownstreamApiUnauthenticated, UnauthenticatedRouteName, logger, cancellationToken)).
             WithName(UnauthenticatedRouteName).
+            RequireRateLimiting(Program.TokenAcquisitionRateLimitPolicy).
             AllowAnonymous().
             ProducesProblem(StatusCodes.Status400BadRequest).
             ProducesProblem(StatusCodes.Status401Unauthorized).
+            Produces(StatusCodes.Status429TooManyRequests).
             WithSummary("Invoke a configured downstream API through the sidecar using the configured client credentials.").
             WithDescription(
                 "Override downstream call options using dotted query parameters prefixed with 'optionsOverride.'. " +
