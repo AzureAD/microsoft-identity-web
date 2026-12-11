@@ -131,7 +131,7 @@ stages:
     steps:
       - template: build/template-deploy-managed-identity-webapp-and-test.yaml
 
-# Live benchmarks use lab credentials and must not run on pull-request builds.
+# RequiresLab benchmarks use lab credentials and must not run on pull-request builds.
 - stage: Performance
   displayName: 'Performance (.NET 8, certificate)'
   dependsOn: []
@@ -186,7 +186,7 @@ stages:
           if ($LASTEXITCODE -ne 0) {
               throw "Benchmark restore failed with exit code $LASTEXITCODE."
           }
-          foreach ($category in @('Offline', 'Live')) {
+          foreach ($category in @('Offline', 'RequiresLab')) {
               $categoryDirectory = Join-Path $artifactsDirectory $category
               & '..\tests\PerformanceTests\Invoke-BenchmarkRun.ps1' `
                   -Category $category -ArtifactsDirectory $categoryDirectory -RunnerArguments @(
@@ -197,7 +197,7 @@ stages:
                   -Category $category -AggregatePath (Join-Path $categoryDirectory 'aggregate.json') `
                   -WorktreePath (Join-Path $artifactsDirectory "inbox-$category")
           }
-        displayName: 'Run and queue Offline and Live benchmark categories'
+        displayName: 'Run and queue Offline and RequiresLab benchmark categories'
         workingDirectory: '$(Build.SourcesDirectory)\benchmark'
         env:
           AzureAd__ClientCredentials__0__SourceType: StoreWithDistinguishedName
