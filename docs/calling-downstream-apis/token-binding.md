@@ -107,58 +107,23 @@ builder.Services.AddDownstreamApi(
 
 ### Call an API with a custom bound protocol
 
-After configuring scoped token acquisition, call `OrdersApi.Register(services, protocol.GetBoundHeaderAsync)` with your SDK's method for obtaining an authorization header and its matching client certificate. If you supply your own `IMsalHttpClientFactory`, implement `IMsalMtlsHttpClientFactory` to use that certificate for the API call.
+Your protocol SDK registers an `IAuthorizationHeaderProvider` that implements `IAuthorizationHeaderProvider2` and returns the authorization header with its matching `BindingCertificate`.
 
 ```csharp
-using System;
-using System.Collections.Generic;
-using System.Security.Claims;
-using System.Security.Cryptography.X509Certificates;
-using System.Threading;
-using System.Threading.Tasks;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Identity.Abstractions;
-using Microsoft.Identity.Web;
-using Microsoft.Identity.Web.Extensibility;
-
-delegate Task<(string Header, X509Certificate2 Certificate)> AcquireBoundHeader(
-    IEnumerable<string> scopes, CancellationToken cancellationToken);
-
-static class OrdersApi
+// At startup:
+builder.Services.AddDownstreamApi("Orders", options =>
 {
-    public static void Register(IServiceCollection services, AcquireBoundHeader acquireHeader)
-    {
-        services.AddScoped<IAuthorizationHeaderProvider>(sp => new OrdersHeaderProvider(sp, acquireHeader));
-        services.AddDownstreamApi("Orders", options =>
-        {
-            options.BaseUrl = "https://orders.contoso.com/";
-            options.ProtocolScheme = "ContosoPoP";
-            options.Scopes = ["api://orders/.default"];
-        });
-    }
+    options.BaseUrl = "https://orders.contoso.com/";
+    options.ProtocolScheme = "ContosoPoP";
+    options.Scopes = ["api://orders/.default"];
+});
 
-    public static async Task CallAsync(IDownstreamApi api)
-    {
-        using var response = await api.CallApiForAppAsync("Orders");
-        response.EnsureSuccessStatusCode();
-    }
-}
-
-sealed class OrdersHeaderProvider(IServiceProvider services, AcquireBoundHeader acquireHeader)
-    : BaseAuthorizationHeaderProvider(services)
-{
-    public override async Task<OperationResult<AuthorizationHeaderInformation, AuthorizationHeaderError>>
-        CreateAuthorizationHeaderInformationAsync(IEnumerable<string> scopes, AuthorizationHeaderProviderOptions? options = null,
-            ClaimsPrincipal? claimsPrincipal = null, CancellationToken cancellationToken = default)
-    {
-        if (options?.ProtocolScheme != "ContosoPoP")
-            return await base.CreateAuthorizationHeaderInformationAsync(scopes, options, claimsPrincipal, cancellationToken);
-
-        var (header, certificate) = await acquireHeader(scopes, cancellationToken);
-        return new(new AuthorizationHeaderInformation { AuthorizationHeaderValue = header, BindingCertificate = certificate });
-    }
-}
+// In a service with an injected IDownstreamApi api:
+using var response = await api.CallApiForAppAsync("Orders");
+response.EnsureSuccessStatusCode();
 ```
+
+If you supply your own `IMsalHttpClientFactory`, implement `IMsalMtlsHttpClientFactory` so `IDownstreamApi` uses the matching certificate. The default certificate-aware client buffers responses up to 1 MiB; for larger responses, set `MaxResponseContentBufferSize` on the client returned by your certificate-aware factory.
 
 ### API Server Configuration
 
