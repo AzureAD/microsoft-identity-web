@@ -33,9 +33,11 @@ public static class AuthorizationHeaderEndpoint
                     httpContext, apiName, requestParameters, optionsOverride, headerProvider, optionsMonitor,
                     sidecarOptions.Value.AllowOverrides.GetAuthorizationHeader, AuthenticatedRouteName, logger, cancellationToken)).
             WithName(AuthenticatedRouteName).
+            RequireRateLimiting(Program.TokenAcquisitionRateLimitPolicy).
             RequireAuthorization().
             ProducesProblem(StatusCodes.Status400BadRequest).
             ProducesProblem(StatusCodes.Status401Unauthorized).
+            Produces(StatusCodes.Status429TooManyRequests).
             WithSummary("Get an authorization header for a configured downstream API.").
             WithDescription(
                 "This endpoint will use the identity of the authenticated request to acquire an authorization header. " +
@@ -62,9 +64,11 @@ public static class AuthorizationHeaderEndpoint
                     httpContext, apiName, requestParameters, optionsOverride, headerProvider, optionsMonitor,
                     sidecarOptions.Value.AllowOverrides.GetAuthorizationHeaderUnauthenticated, UnauthenticatedRouteName, logger, cancellationToken)).
             WithName(UnauthenticatedRouteName).
+            RequireRateLimiting(Program.TokenAcquisitionRateLimitPolicy).
             AllowAnonymous().
             ProducesProblem(StatusCodes.Status400BadRequest).
             ProducesProblem(StatusCodes.Status401Unauthorized).
+            Produces(StatusCodes.Status429TooManyRequests).
             WithSummary("Get an authorization header for a configured downstream API using this configured client credentials.").
             WithDescription(
                 "This endpoint will use the configured client credentials to acquire an authorization header. " +
