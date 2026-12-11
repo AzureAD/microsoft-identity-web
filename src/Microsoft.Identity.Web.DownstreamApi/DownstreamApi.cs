@@ -671,18 +671,6 @@ namespace Microsoft.Identity.Web
                 : _httpClientFactory.CreateClient(serviceName!);
         }
 
-        [Obsolete("Replaced by UpdateRequestWithCertificateAsync")]
-        internal /* internal for test */ async Task<AuthorizationHeaderInformation?> UpdateRequestAsync(
-            HttpRequestMessage httpRequestMessage,
-            HttpContent? content,
-            DownstreamApiOptions effectiveOptions,
-            bool appToken,
-            ClaimsPrincipal? user,
-            CancellationToken cancellationToken)
-        {
-            return (await UpdateRequestWithCertificateAsync(httpRequestMessage, content, effectiveOptions, appToken, user, cancellationToken)).HeaderInfo;
-        }
-
         internal /* internal for test */ async Task<(AuthorizationHeaderInformation? HeaderInfo, CredentialDescription? MtlsCredential)> UpdateRequestWithCertificateAsync(
             HttpRequestMessage httpRequestMessage,
             HttpContent? content,

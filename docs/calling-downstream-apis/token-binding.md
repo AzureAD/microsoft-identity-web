@@ -105,62 +105,60 @@ builder.Services.AddDownstreamApi(
     builder.Configuration.GetSection("DownstreamApi"));
 ```
 
-### Custom protocols and certificate-aware HTTP clients
+### Call an API with a custom bound protocol
 
-`IDownstreamApi` and `MicrosoftIdentityMessageHandler` use
-`IAuthorizationHeaderProvider2` when available. A provider can return an
-`AuthorizationHeaderInformation` containing both its authorization header and
-`BindingCertificate`; custom protocols do not need to use the `MTLS_POP` name.
-An explicit rich-provider override takes precedence. Existing
-`BaseAuthorizationHeaderProvider` subclasses that override only
-`CreateAuthorizationHeaderAsync` keep that override for non-`MTLS_POP` requests;
-override `CreateAuthorizationHeaderInformationAsync` to return a binding
-certificate for a custom protocol.
+After configuring scoped token acquisition, call `OrdersApi.Register(services, protocol.GetBoundHeaderAsync)` with your SDK's method for obtaining an authorization header and its matching client certificate. If you supply your own `IMsalHttpClientFactory`, implement `IMsalMtlsHttpClientFactory` to use that certificate for the API call.
 
-For request-bound proofs, obtain the finalized request through
-`options.AcquireTokenOptions.GetHttpRequestMessage()` and use its `Method`,
-`RequestUri`, headers, and content as the authoritative signing input.
-The request context is isolated for each acquisition, including retries.
-Do not reconstruct an exact signing URI from `BaseUrl`, `RelativePath`, or
-`GetApiUrl()`: the existing scalar helper normalizes leading slashes and cannot
-represent every exact URI. For example, `//resource` and `/resource` can identify
-different resources; the attached request preserves that distinction even when
-the scalar helper does not.
+```csharp
+using System;
+using System.Collections.Generic;
+using System.Security.Claims;
+using System.Security.Cryptography.X509Certificates;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Identity.Abstractions;
+using Microsoft.Identity.Web;
+using Microsoft.Identity.Web.Extensibility;
 
-For automatic certificate selection, the `IMsalHttpClientFactory` supplied to
-`IDownstreamApi` must also implement `IMsalMtlsHttpClientFactory`.
-`MicrosoftIdentityMessageHandler` accepts an `IMsalMtlsHttpClientFactory` directly
-and uses a default mTLS-only factory when one is not supplied. On each acquisition,
-including a claims-challenge retry, the library calls `GetHttpClient(certificate)`
-with the certificate returned alongside that attempt's header. A custom factory
-must configure its returned transport with that exact certificate and use
-certificate-specific clients so rotation does not retain the previous certificate.
+delegate Task<(string Header, X509Certificate2 Certificate)> AcquireBoundHeader(
+    IEnumerable<string> scopes, CancellationToken cancellationToken);
 
-For compatibility with existing native mTLS behavior, `IDownstreamApi` falls back
-to its ordinary named or unnamed `IHttpClientFactory` client if the supplied MSAL
-factory does not implement `IMsalMtlsHttpClientFactory`. **This fallback does not
-install or verify the returned binding certificate.** The application must
-configure the matching certificate and handle rotation itself. Use the
-certificate-aware factory path when the library should select transport from
-the provider's certificate.
+static class OrdersApi
+{
+    public static void Register(IServiceCollection services, AcquireBoundHeader acquireHeader)
+    {
+        services.AddScoped<IAuthorizationHeaderProvider>(sp => new OrdersHeaderProvider(sp, acquireHeader));
+        services.AddDownstreamApi("Orders", options =>
+        {
+            options.BaseUrl = "https://orders.contoso.com/";
+            options.ProtocolScheme = "ContosoPoP";
+            options.Scopes = ["api://orders/.default"];
+        });
+    }
 
-Certificate-aware clients do not automatically inherit named-client settings.
-Configure proxies, timeouts, default headers, and resilience handlers on the
-clients returned by the certificate-aware factory. A certificate-bound
-`MicrosoftIdentityMessageHandler` send also bypasses its `InnerHandler` pipeline:
-put required handlers in the factory's returned client, or before the identity
-handler in the outer pipeline.
+    public static async Task CallAsync(IDownstreamApi api)
+    {
+        using var response = await api.CallApiForAppAsync("Orders");
+        response.EnsureSuccessStatusCode();
+    }
+}
 
-The default certificate-aware factory limits buffered responses to **1 MiB**,
-as it does for native mTLS. `IDownstreamApi` buffers responses; for larger
-responses, supply a certificate-aware factory whose clients set an explicitly
-larger `MaxResponseContentBufferSize`. The message handler sends internally with
-`ResponseHeadersRead`, so its outer `HttpClient` caller controls response buffering
-and can request streaming with `HttpCompletionOption.ResponseHeadersRead`.
-On modern .NET targets, cancellation is propagated to request-body buffering when
-cloning a bound request or retry. Older targets lack the cancellable buffering API;
-cancellation is checked before and after buffering rather than abandoning an
-in-progress serialization.
+sealed class OrdersHeaderProvider(IServiceProvider services, AcquireBoundHeader acquireHeader)
+    : BaseAuthorizationHeaderProvider(services)
+{
+    public override async Task<OperationResult<AuthorizationHeaderInformation, AuthorizationHeaderError>>
+        CreateAuthorizationHeaderInformationAsync(IEnumerable<string> scopes, AuthorizationHeaderProviderOptions? options = null,
+            ClaimsPrincipal? claimsPrincipal = null, CancellationToken cancellationToken = default)
+    {
+        if (options?.ProtocolScheme != "ContosoPoP")
+            return await base.CreateAuthorizationHeaderInformationAsync(scopes, options, claimsPrincipal, cancellationToken);
+
+        var (header, certificate) = await acquireHeader(scopes, cancellationToken);
+        return new(new AuthorizationHeaderInformation { AuthorizationHeaderValue = header, BindingCertificate = certificate });
+    }
+}
+```
 
 ### API Server Configuration
 
