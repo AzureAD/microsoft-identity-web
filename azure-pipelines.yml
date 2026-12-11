@@ -165,30 +165,56 @@ stages:
         displayName: 'Validate benchmark certificate'
         env:
           BENCHMARK_CERTIFICATE_SUBJECT: $(BenchmarkCertificateSubject)
-      - powershell: |
+      - pwsh: |
           $ErrorActionPreference = 'Stop'
           $artifactsDirectory = Join-Path (Get-Location) 'BenchmarkDotNet.Artifacts'
           New-Item -ItemType Directory -Path $artifactsDirectory -Force | Out-Null
           Write-Host '##vso[task.setvariable variable=BenchmarkStarted]true'
+          $reportPath = Join-Path $artifactsDirectory 'results\Benchmarks.TokenAcquisitionBenchmark-report-full-compressed.json'
+          $summaryPath = Join-Path $artifactsDirectory 'results\Benchmarks.TokenAcquisitionBenchmark-report-github.md'
+          $provenancePath = Join-Path $artifactsDirectory 'provenance.json'
+          $manifestPath = Join-Path $artifactsDirectory 'runner-manifest.json'
+          $normalizedPath = Join-Path $artifactsDirectory 'performance-run.json'
+          foreach ($path in @($reportPath, $summaryPath, $provenancePath, $manifestPath, $normalizedPath)) {
+              if (Test-Path -LiteralPath $path) {
+                  Remove-Item -LiteralPath $path -Force
+              }
+          }
 
           dotnet restore --source 'https://identitydivision.pkgs.visualstudio.com/_packaging/IDDP/nuget/v3/index.json'
           if ($LASTEXITCODE -ne 0) {
               throw "Benchmark restore failed with exit code $LASTEXITCODE."
           }
 
-          dotnet run --configuration Release --framework net8.0 --no-restore -- --filter 'Benchmarks.TokenAcquisitionBenchmark.*' --exporters json
+          @{
+              RunId = "$env:BUILD_BUILDID-$env:SYSTEM_JOBATTEMPT"
+              BuildId = $env:BUILD_BUILDID
+              Commit = $env:BUILD_SOURCEVERSION
+              Branch = $env:BUILD_SOURCEBRANCH
+              Timestamp = [DateTime]::UtcNow.ToString('o')
+              Scenario = 'token-acquisition-certificate-windows2022-net8'
+              ExpectedCases = @(
+                  'Benchmarks.TokenAcquisitionBenchmark.CreateAuthorizationHeaderAsync',
+                  'Benchmarks.TokenAcquisitionBenchmark.GetTokenAcquirerAsync'
+              )
+          } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $provenancePath -Encoding utf8NoBOM
+          & '..\tests\PerformanceTests\Invoke-BenchmarkRun.ps1' `
+              -ProvenancePath $provenancePath -ReportPath $reportPath -ManifestPath $manifestPath `
+              -LogDirectory $artifactsDirectory -RunnerArguments @(
+                  'run', '--configuration', 'Release', '--framework', 'net8.0', '--no-restore', '--',
+                  '--filter', 'Benchmarks.TokenAcquisitionBenchmark.*', '--exporters', 'json')
+          & '..\tests\PerformanceTests\Invoke-PerformanceResults.ps1' -Command Normalize `
+              -ReportPath $reportPath -ManifestPath $manifestPath `
+              -OutputPath $normalizedPath
           if ($LASTEXITCODE -ne 0) {
-              throw "Token acquisition benchmarks failed with exit code $LASTEXITCODE."
+              throw "Benchmark normalization failed with exit code $LASTEXITCODE."
           }
-
-          $reportPath = Join-Path $artifactsDirectory 'results\Benchmarks.TokenAcquisitionBenchmark-report-full-compressed.json'
           $report = Get-Content -LiteralPath $reportPath -Raw | ConvertFrom-Json
           $results = @($report.Benchmarks)
           if ($results.Count -ne 2 -or @($results | Where-Object { $null -eq $_.Statistics -or $_.Statistics.N -le 0 -or $_.Statistics.Mean -le 0 }).Count -ne 0) {
               throw 'Both token acquisition benchmarks must produce measurements.'
           }
 
-          $summaryPath = Join-Path $artifactsDirectory 'results\Benchmarks.TokenAcquisitionBenchmark-report-github.md'
           if (-not (Test-Path -LiteralPath $summaryPath)) {
               throw 'The benchmark summary report was not generated.'
           }
