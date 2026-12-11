@@ -51,15 +51,15 @@
 
 ## Certificate-backed performance benchmarks
 
-The `Performance` stage in `azure-pipelines.yml` runs the two token acquisition
-benchmarks on .NET 8 for `master` builds and manually queued builds. It does not
-run for pull requests.
+The `Performance` stage in `azure-pipelines.yml` runs the `Offline` and `Live`
+benchmark categories on .NET 8 for `master` builds and manually queued builds.
+It does not run for pull requests.
 
 The stage reuses `template-install-dependencies.yaml` to install the `LabAuth`
 certificate from Key Vault into `LocalMachine/My`. It selects the certificate
-using `BenchmarkCertificateThumbprint` and fails before running benchmarks if
+using `BenchmarkCertificateSubject` and fails before running benchmarks if
 the certificate is missing, lacks a private key, or is outside its validity period.
-When rotating the certificate, update both the app registration and this thumbprint.
+When rotating the certificate, retain the configured subject and update the app registration.
 No Entra client secret is needed.
 
 Packages are restored explicitly from the authenticated IDDP feed only; benchmark
@@ -82,8 +82,9 @@ launch before a later launch fails. Logs are written to
 
 Reports appear in the build summary and the `token-acquisition-benchmarks`
 pipeline artifact, including BenchmarkDotNet logs when execution fails. The
-GitHub benchmark workflow is a manual-only entry point with instructions for
-queuing the ADO stage; it does not run benchmarks or access credentials. The
-existing public chart is no longer updated. Automatic regression comparison is
-deferred until an ADO baseline is established, so these runs do not enforce the
-previous 130% threshold.
+GitHub benchmark workflow publishes sanitized aggregates from the `gh-pages`
+inbox on scheduled/manual runs. It does not build .NET or access lab credentials.
+It uses the MSAL.NET benchmark action and 130% latency threshold, isolates manual
+runs from master history, and explicitly requests a legacy Pages rebuild.
+See [performance benchmarks](../docs/performance-results.md) for the trust
+boundaries, checkout-authentication requirement, dashboards, and validation.

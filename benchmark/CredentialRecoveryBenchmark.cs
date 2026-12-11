@@ -16,6 +16,7 @@ namespace Benchmarks
     /// Measures credential selection and cached acquisition without credentials or external network access.
     /// </summary>
     [MemoryDiagnoser]
+    [BenchmarkCategory("Offline")]
     public class CredentialRecoveryBenchmark
     {
         private const int SuccessfulBatchSize = 4096;

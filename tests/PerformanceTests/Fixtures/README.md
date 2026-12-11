@@ -14,11 +14,11 @@ a hosted performance run, report title timestamp `20261209-170227`.
   (including original values), and memory diagnostics. No credentials,
   endpoints, certificate subjects, paths, or machine/user names are included.
 
-The original artifact did not include this harness's checked runner manifest.
+The original artifact did not include checked runner evidence.
 Its positive statistics are **not historical proof of successful completion**.
-The tests use explicitly labeled offline provenance and a checked fixture-copy
-process to exercise evidence/normalization contracts. They do not claim to
-rerun benchmarks, certify that historical run, or validate live Kusto integration.
+The tests use this report to exercise aggregation and the real pinned action.
+They do not claim to rerun live benchmarks, certify that historical run, or
+prove that a pipeline identity can push to GitHub.
 
-The full workflow, schema, and integration limitations are documented in
+The full workflow and integration limitations are documented in
 `docs\performance-results.md`.

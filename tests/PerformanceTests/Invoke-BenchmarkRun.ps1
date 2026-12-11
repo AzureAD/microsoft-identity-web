@@ -4,10 +4,8 @@
 
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][string]$ProvenancePath,
-    [Parameter(Mandatory)][string]$ReportPath,
-    [Parameter(Mandatory)][string]$ManifestPath,
-    [Parameter(Mandatory)][string]$LogDirectory,
+    [Parameter(Mandatory)][ValidateSet('Offline', 'Live')][string]$Category,
+    [Parameter(Mandatory)][string]$ArtifactsDirectory,
     [string]$Executable = 'dotnet',
     [Parameter(Mandatory)][string[]]$RunnerArguments,
     [ValidateRange(1, 1200)][int]$TimeoutSeconds = 1200
@@ -15,20 +13,21 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-Import-Module (Join-Path $PSScriptRoot 'PerformanceResults.psm1') -Force
-$provenance = Read-ResultJson $ProvenancePath
-Assert-Provenance $provenance
-# A stale report or manifest must never certify this execution.
-foreach ($path in @($ReportPath, $ManifestPath)) {
-    if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
-}
-$null = New-Item -ItemType Directory -Path $LogDirectory -Force
-$start = [Diagnostics.ProcessStartInfo]::new()
-$start.FileName = $Executable
+$ArtifactsDirectory = [IO.Path]::GetFullPath($ArtifactsDirectory)
+$null = New-Item -ItemType Directory -Path $ArtifactsDirectory -Force
+# Only reports from this checked execution may enter the aggregate.
+Get-ChildItem -LiteralPath $ArtifactsDirectory -Filter '*-report-*' -Recurse -File |
+    Remove-Item -Force
+$aggregate = Join-Path $ArtifactsDirectory 'aggregate.json'
+Remove-Item -LiteralPath $aggregate -Force -ErrorAction SilentlyContinue
+$start = [Diagnostics.ProcessStartInfo]::new($Executable)
 $start.UseShellExecute = $false
 $start.RedirectStandardOutput = $true
 $start.RedirectStandardError = $true
-foreach ($argument in $RunnerArguments) { $start.ArgumentList.Add($argument) }
+foreach ($argument in ($RunnerArguments + @('--anyCategories', $Category, '--filter', '*',
+    '--exporters', 'json', '--artifacts', $ArtifactsDirectory))) {
+    $start.ArgumentList.Add($argument)
+}
 $process = [Diagnostics.Process]::new()
 $process.StartInfo = $start
 $started = $false
@@ -42,19 +41,11 @@ try {
         $process.Kill($true)
         $process.WaitForExit()
     }
-    Set-Content -LiteralPath (Join-Path $LogDirectory 'runner.stdout.log') -Value $stdout.GetAwaiter().GetResult() -Encoding utf8NoBOM
-    Set-Content -LiteralPath (Join-Path $LogDirectory 'runner.stderr.log') -Value $stderr.GetAwaiter().GetResult() -Encoding utf8NoBOM
+    Set-Content -LiteralPath (Join-Path $ArtifactsDirectory 'runner.stdout.log') -Value $stdout.GetAwaiter().GetResult() -Encoding utf8NoBOM
+    Set-Content -LiteralPath (Join-Path $ArtifactsDirectory 'runner.stderr.log') -Value $stderr.GetAwaiter().GetResult() -Encoding utf8NoBOM
     if ($timedOut) { throw 'Benchmark runner timed out.' }
     if ($process.ExitCode -ne 0) { throw "Benchmark runner failed with exit code $($process.ExitCode)." }
-    $manifest = [ordered]@{
-        SchemaVersion = 1
-        Provenance = $provenance
-        Runner = @{ Completed = $true; ExitCode = $process.ExitCode; Tool = 'checked-process-exit' }
-        ReportSha256 = (Get-FileHash -LiteralPath $ReportPath -Algorithm SHA256).Hash.ToLowerInvariant()
-    }
-    Set-Content -LiteralPath $ManifestPath -Value (Get-CanonicalJson $manifest) -Encoding utf8NoBOM
-    try { $null = ConvertTo-PerformanceRun $ReportPath $ManifestPath }
-    catch { Remove-Item -LiteralPath $ManifestPath -Force; throw }
+    & (Join-Path $PSScriptRoot 'Merge-BenchmarkReports.ps1') -ReportsDirectory $ArtifactsDirectory -OutputPath $aggregate
 }
 finally {
     if ($started -and -not $process.HasExited) { $process.Kill($true); $process.WaitForExit() }
