@@ -84,11 +84,11 @@ async function main() {
     assert(git('show', 'gh-pages:benchmarks/master/offline/index.html').includes('Benchmark'));
     console.log('PASS actual 130% gate retains regression in Git before failing');
 
-    await writeBenchmark(regression, { ...config, name: 'Live-windows2022-net8',
-        benchmarkDataDirPath: path.join(directory, `benchmarks/lab/${second}/live`) });
+    await writeBenchmark(regression, { ...config, name: 'RequiresLab-windows2022-net8',
+        benchmarkDataDirPath: path.join(directory, `benchmarks/lab/${second}/requireslab`) });
     const masterAfter = JSON.parse(git('show', 'gh-pages:benchmarks/master/offline/data.js').slice('window.BENCHMARK_DATA = '.length));
     assert.equal(masterAfter.entries[config.name].length, 2);
-    console.log('PASS separate Live/lab dashboard does not modify Offline/master history');
+    console.log('PASS separate RequiresLab/lab dashboard does not modify Offline/master history');
 
     // Exercise the real consumer against a local bare remote, not a mocked Git API.
     const remote = path.join(directory, 'remote.git');
@@ -111,9 +111,9 @@ async function main() {
     const pages = path.join(directory, 'pages');
     git('clone', '-q', '-b', 'gh-pages', remote, pages);
     const output = path.join(directory, 'publication');
-    const receive = (command, publisherRef = 'refs/heads/master') => execFileSync('pwsh', ['-NoProfile', '-File',
+    const receive = (command, publisherRef = 'refs/heads/master', category = 'Offline') => execFileSync('pwsh', ['-NoProfile', '-File',
         path.join(__dirname, 'Receive-BenchmarkInbox.ps1'), '-Command', command,
-        '-Category', 'Offline', '-PagesDirectory', pages, '-OutputDirectory', output,
+        '-Category', category, '-PagesDirectory', pages, '-OutputDirectory', output,
         '-PublisherRef', publisherRef], { stdio: 'inherit' });
     receive('Prepare', 'refs/heads/another-branch');
     assert(!fs.existsSync(path.join(output, 'publication.json')), 'Branch dispatch must not consume another branch');
@@ -143,5 +143,28 @@ async function main() {
     const branchState = JSON.parse(fs.readFileSync(path.join(output, 'publication.json'), 'utf8'));
     assert.equal(branchState.DataPath, `benchmarks/lab/${second}/offline`);
     console.log('PASS manual branch dispatch can consume its own lab inbox only');
+
+    git('-C', pages, 'reset', '--hard', 'origin/gh-pages');
+    fs.mkdirSync(path.join(pages, 'benchmarks/inbox/RequiresLab'), { recursive: true });
+    fs.writeFileSync(path.join(pages, 'benchmarks/inbox/RequiresLab/125-1.json'),
+        JSON.stringify({ ...envelope, RunId: '125-1', Category: 'RequiresLab' }));
+    git('-C', pages, 'add', 'benchmarks/inbox/RequiresLab');
+    git('-C', pages, '-c', 'user.name=Local benchmark test', '-c', 'user.email=benchmark-test@example.com',
+        'commit', '-qm', 'Queue local RequiresLab inbox');
+    git('-C', pages, 'push', 'origin', 'gh-pages');
+    receive('Prepare', 'refs/heads/master', 'RequiresLab');
+    const labState = JSON.parse(fs.readFileSync(path.join(output, 'publication.json'), 'utf8'));
+    assert.equal(labState.Suite, 'RequiresLab-windows2022-net8');
+    assert.equal(labState.DataPath, `benchmarks/lab/${second}/requireslab`);
+    git('fetch', 'origin', 'gh-pages');
+    git('branch', '-f', 'gh-pages', 'FETCH_HEAD');
+    const labConfig = { ...config, name: labState.Suite, outputFilePath: path.join(output, 'aggregate.json'),
+        benchmarkDataDirPath: path.join(directory, labState.DataPath) };
+    await writeBenchmark(await extractResult(labConfig), labConfig);
+    git('push', 'origin', 'gh-pages');
+    receive('Complete', 'refs/heads/master', 'RequiresLab');
+    git('fetch', 'origin', 'gh-pages');
+    assert(git('show', 'FETCH_HEAD:benchmarks/published/RequiresLab/125-1.json').includes(second));
+    console.log('PASS RequiresLab inbox, suite, dashboard path and acknowledgement');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

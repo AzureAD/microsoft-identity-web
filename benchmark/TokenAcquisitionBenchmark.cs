@@ -9,7 +9,7 @@ using Microsoft.Identity.Web;
 namespace Benchmarks
 {
     [MemoryDiagnoser]
-    [BenchmarkCategory("Live")]
+    [BenchmarkCategory("RequiresLab")]
     public class TokenAcquisitionBenchmark
     {
         static readonly IServiceProvider? s_serviceProvider;

@@ -4,7 +4,7 @@
 
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('Offline', 'Live')][string]$Category,
+    [Parameter(Mandatory)][ValidateSet('Offline', 'RequiresLab')][string]$Category,
     [Parameter(Mandatory)][string]$ArtifactsDirectory,
     [string]$Executable = 'dotnet',
     [Parameter(Mandatory)][string[]]$RunnerArguments,

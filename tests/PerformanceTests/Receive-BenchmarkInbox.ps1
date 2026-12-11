@@ -5,7 +5,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][ValidateSet('Prepare', 'Complete')][string]$Command,
-    [Parameter(Mandatory)][ValidateSet('Offline', 'Live')][string]$Category,
+    [Parameter(Mandatory)][ValidateSet('Offline', 'RequiresLab')][string]$Category,
     [Parameter(Mandatory)][string]$PagesDirectory,
     [Parameter(Mandatory)][string]$OutputDirectory,
     [string]$PublisherRef = 'refs/heads/master'

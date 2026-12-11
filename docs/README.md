@@ -31,9 +31,6 @@ Microsoft.Identity.Web provides:
 
 See **[NuGet Packages](./getting-started/packages.md)** - Overview of all available packages and when to use them.
 
-For repository contributors, see [performance benchmarks](./performance-results.md)
-for Offline and Live benchmark collection and GitHub Pages dashboards.
-
 ### Calling APIs with Automatic Authentication
 
 Microsoft.Identity.Web makes it easy to call protected APIs without manually managing tokens:

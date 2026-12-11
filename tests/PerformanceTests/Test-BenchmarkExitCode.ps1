@@ -42,7 +42,7 @@ Assert-CommandExitCode -Name 'list-flat' -Arguments @('--list', 'flat') -Expecte
 Assert-CommandExitCode -Name 'list-tree' -Arguments @('--list', 'tree') -Expected 0
 Assert-CommandExitCode -Name 'list-equals' -Arguments @('--list=flat') -Expected 0
 Assert-CommandExitCode -Name 'list-offline' -Arguments @('--anyCategories', 'Offline', '--filter', '*', '--list', 'flat') -Expected 0
-Assert-CommandExitCode -Name 'list-live' -Arguments @('--anyCategories', 'Live', '--filter', '*', '--list', 'flat') -Expected 0
+Assert-CommandExitCode -Name 'list-requires-lab' -Arguments @('--anyCategories', 'RequiresLab', '--filter', '*', '--list', 'flat') -Expected 0
 Assert-CommandExitCode -Name 'no-match' -Arguments @('--filter', 'DefinitelyNoSuchBenchmark') -Expected 1
 Assert-CommandExitCode -Name 'invalid-option' -Arguments @('--not-a-benchmark-option') -Expected 1
 Assert-CommandExitCode -Name 'invalid-list' -Arguments @('--list', 'invalid') -Expected 1
@@ -78,12 +78,12 @@ foreach ($method in @('CreateAuthorizationHeaderAsync', 'GetTokenAcquirerAsync')
 }
 Write-Output 'PASS pipeline benchmark discovery'
 $offline = Get-Content -LiteralPath (Join-Path $ArtifactsDirectory 'list-offline.stdout.log') -Raw
-$live = Get-Content -LiteralPath (Join-Path $ArtifactsDirectory 'list-live.stdout.log') -Raw
+$requiresLab = Get-Content -LiteralPath (Join-Path $ArtifactsDirectory 'list-requires-lab.stdout.log') -Raw
 if (-not $offline.Contains('CredentialRecoveryBenchmark') -or $offline.Contains('TokenAcquisitionBenchmark') -or
-    -not $live.Contains('TokenAcquisitionBenchmark') -or $live.Contains('CredentialRecoveryBenchmark')) {
-    throw 'Offline and Live categories must discover disjoint benchmark workloads.'
+    -not $requiresLab.Contains('TokenAcquisitionBenchmark') -or $requiresLab.Contains('CredentialRecoveryBenchmark')) {
+    throw 'Offline and RequiresLab categories must discover disjoint benchmark workloads.'
 }
-Write-Output 'PASS Offline and Live category isolation'
+Write-Output 'PASS Offline and RequiresLab category isolation'
 
 $resolver = [System.ResolveEventHandler] {
     param($sender, $eventArgs)

@@ -25,7 +25,7 @@ jobs:
       fail-fast: false
       max-parallel: 1
       matrix:
-        category: [Offline, Live]
+        category: [Offline, RequiresLab]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -44,6 +44,7 @@ jobs:
       - name: Publish aggregated latency benchmarks
         id: benchmark
         if: steps.inbox.outputs.ready == 'true'
+        # Push events override ref with head_commit; keep schedule/manual triggers.
         uses: benchmark-action/github-action-benchmark@cc9ac13ce81036c9b67fcfe2cb95ca366684b9ea # v1.19.3, same pin as MSAL.NET
         with:
           name: ${{ steps.inbox.outputs.suite }}

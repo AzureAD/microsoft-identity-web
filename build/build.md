@@ -49,11 +49,10 @@
   - 'TSA upload to Codebase: Microsoft Identity Web .NET Stamp: Azure'
   - 'Clean Agent Directories'
 
-## Certificate-backed performance benchmarks
+## Performance benchmarks
 
-The `Performance` stage in `azure-pipelines.yml` runs the `Offline` and `Live`
-benchmark categories on .NET 8 for `master` builds and manually queued builds.
-It does not run for pull requests.
+The `Performance` stage in `azure-pipelines.yml` captures .NET 8 benchmark results
+after changes reach `master`, or when queued manually. It does not run for pull requests.
 
 The stage reuses `template-install-dependencies.yaml` to install the `LabAuth`
 certificate from Key Vault into `LocalMachine/My`. It selects the certificate
@@ -80,11 +79,5 @@ errors, and a real BenchmarkDotNet report retaining measurements from a successf
 launch before a later launch fails. Logs are written to
 `artifacts\benchmark-exit-code-tests`.
 
-Reports appear in the build summary and the `token-acquisition-benchmarks`
-pipeline artifact, including BenchmarkDotNet logs when execution fails. The
-GitHub benchmark workflow publishes sanitized aggregates from the `gh-pages`
-inbox on scheduled/manual runs. It does not build .NET or access lab credentials.
-It uses the MSAL.NET benchmark action and 130% latency threshold, isolates manual
-runs from master history, and explicitly requests a legacy Pages rebuild.
-See [performance benchmarks](../docs/performance-results.md) for the trust
-boundaries, checkout-authentication requirement, dashboards, and validation.
+See the [benchmark guide](../docs/performance-results.md) for local commands,
+adding benchmarks, reports, and charts.
