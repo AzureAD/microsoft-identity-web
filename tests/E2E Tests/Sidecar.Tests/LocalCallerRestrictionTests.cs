@@ -98,10 +98,26 @@ public class LocalCallerRestrictionTests(SidecarApiFactory factory) : IClassFixt
         Assert.NotEqual(HttpStatusCode.Forbidden, response.StatusCode);
     }
 
-    [Fact]
-    public async Task Production_IPv4MappedLoopbackCaller_SensitiveEndpoint_IsNotForbidden()
+    [Theory]
+    [InlineData("127.0.0.2")]
+    [InlineData("127.0.0.6")]
+    [InlineData("127.255.255.254")]
+    [InlineData("::ffff:127.0.0.2")]
+    public async Task Production_NonCanonicalLoopbackCaller_SensitiveEndpoint_IsForbidden(string address)
     {
-        var client = CreateClient(Environments.Production, IPAddress.Parse("::ffff:127.0.0.1"));
+        var client = CreateClient(Environments.Production, IPAddress.Parse(address));
+
+        var response = await client.GetAsync(SensitiveEndpoint);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("::1")]
+    [InlineData("::ffff:127.0.0.1")]
+    public async Task Production_CanonicalLoopbackCaller_SensitiveEndpoint_IsNotForbidden(string address)
+    {
+        var client = CreateClient(Environments.Production, IPAddress.Parse(address));
 
         var response = await client.GetAsync(SensitiveEndpoint);
 
