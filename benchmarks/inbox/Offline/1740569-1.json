@@ -1,0 +1,56 @@
+{
+  "SchemaVersion": 1,
+  "Repository": "AzureAD/microsoft-identity-web",
+  "DefinitionId": 3100,
+  "RunId": "1740569-1",
+  "Category": "Offline",
+  "Profile": "windows2022-net8",
+  "SourceSha": "0f44072a139d7897ea7e85d8d53038e51b69d3d3",
+  "SourceBranch": "refs/heads/feat/performance-results-harness",
+  "Reason": "Manual",
+  "CollectedUtc": "2026-12-11T15:44:54.6170115+00:00",
+  "Report": {
+    "Benchmarks": [
+      {
+        "FullName": "Benchmarks.CredentialRecoveryBenchmark.CachedApplicationAfterFallbackAsync",
+        "Statistics": {
+          "Mean": 563.031531231744,
+          "StandardDeviation": 146.54235262861042,
+          "N": 56
+        }
+      },
+      {
+        "FullName": "Benchmarks.CredentialRecoveryBenchmark.CachedTokenAfterFallbackAsync",
+        "Statistics": {
+          "Mean": 24095.6477028983,
+          "StandardDeviation": 325.5376872782237,
+          "N": 56
+        }
+      },
+      {
+        "FullName": "Benchmarks.CredentialRecoveryBenchmark.ColdFallbackSelectionAsync",
+        "Statistics": {
+          "Mean": 320155.23003472225,
+          "StandardDeviation": 5377.300825889673,
+          "N": 54
+        }
+      },
+      {
+        "FullName": "Benchmarks.CredentialRecoveryBenchmark.ColdSuccessfulSelectionAsync",
+        "Statistics": {
+          "Mean": 155505.28254104874,
+          "StandardDeviation": 4790.68006728423,
+          "N": 59
+        }
+      },
+      {
+        "FullName": "Benchmarks.CredentialRecoveryBenchmark.RepeatedSelectionFailureAsync",
+        "Statistics": {
+          "Mean": 268172.51068691036,
+          "StandardDeviation": 55909.2531849544,
+          "N": 53
+        }
+      }
+    ]
+  }
+}
