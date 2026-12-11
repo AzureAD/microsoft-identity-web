@@ -105,6 +105,26 @@ builder.Services.AddDownstreamApi(
     builder.Configuration.GetSection("DownstreamApi"));
 ```
 
+### Call an API with a custom bound protocol
+
+Your protocol SDK registers an `IAuthorizationHeaderProvider` that implements `IAuthorizationHeaderProvider2` and returns the authorization header with its matching `BindingCertificate`.
+
+```csharp
+// At startup:
+builder.Services.AddDownstreamApi("Orders", options =>
+{
+    options.BaseUrl = "https://orders.contoso.com/";
+    options.ProtocolScheme = "ContosoPoP";
+    options.Scopes = ["api://orders/.default"];
+});
+
+// In a service with an injected IDownstreamApi api:
+using var response = await api.CallApiForAppAsync("Orders");
+response.EnsureSuccessStatusCode();
+```
+
+If you supply your own `IMsalHttpClientFactory`, implement `IMsalMtlsHttpClientFactory` so `IDownstreamApi` uses the matching certificate. The default certificate-aware client buffers responses up to 1 MiB; for larger responses, set `MaxResponseContentBufferSize` on the client returned by your certificate-aware factory.
+
 ### API Server Configuration
 
 The downstream API must validate both the token and the certificate binding. Here's a complete example:
