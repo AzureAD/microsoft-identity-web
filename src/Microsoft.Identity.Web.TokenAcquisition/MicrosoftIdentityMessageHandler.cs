@@ -588,10 +588,11 @@ namespace Microsoft.Identity.Web
                 bool isTokenBinding = string.Equals(options.ProtocolScheme, Constants.TokenBindingProtocolScheme, StringComparison.OrdinalIgnoreCase);
                 if (!isCertificateOnly && _headerProvider is IAuthorizationHeaderProvider2 headerProviderV2)
                 {
-                    var downstreamApiOptions = CreateDownstreamApiOptions(options, scopes);
+                    // Legacy overrides reached through the rich provider expect handler options outside native mTLS PoP.
+                    AuthorizationHeaderProviderOptions providerOptions = isTokenBinding ? CreateDownstreamApiOptions(options, scopes) : options;
                     var headerResult = await headerProviderV2.CreateAuthorizationHeaderInformationAsync(
-                        downstreamApiOptions.Scopes ?? Enumerable.Empty<string>(),
-                        downstreamApiOptions,
+                        isTokenBinding ? scopes : options.Scopes,
+                        providerOptions,
                         claimsPrincipal: null,
                         cancellationToken).ConfigureAwait(false);
 
@@ -620,7 +621,7 @@ namespace Microsoft.Identity.Web
                         bindingCertificate: headerInformation.BindingCertificate,
                         loaderParameters: null,
                         credentialDescription: null,
-                        generatedSessionKey: GetGeneratedSessionKey(allocateSessionKey, downstreamApiOptions.AcquireTokenOptions));
+                        generatedSessionKey: GetGeneratedSessionKey(allocateSessionKey, providerOptions.AcquireTokenOptions));
                 }
 
                 // for backwards compatibility.

@@ -28,6 +28,33 @@ namespace Microsoft.Identity.Web.Test
             TokenAcquirerFactory.ResetDefaultInstance(); // Test only
         }
 
+        [Fact]
+        public async Task MessageHandler_LegacyOverrideReadsPerRequestScopesFromHandlerOptions()
+        {
+            var services = new ServiceCollection();
+            services.AddSingleton(Substitute.For<ITokenAcquisition>());
+            using var serviceProvider = services.BuildServiceProvider();
+            var provider = new HandlerScopesAuthorizationHeaderProvider(serviceProvider);
+            using var client = new HttpClient(new MicrosoftIdentityMessageHandler(provider, new MicrosoftIdentityMessageHandlerOptions
+            {
+                ProtocolScheme = "Custom",
+                Scopes = { "default" },
+            })
+            {
+                InnerHandler = new ProviderTestHandler("Custom first+second"),
+            });
+            using var request = new HttpRequestMessage(HttpMethod.Get, "https://api.example.com/")
+                .WithAuthenticationOptions(new MicrosoftIdentityMessageHandlerOptions
+                {
+                    ProtocolScheme = "Custom",
+                    Scopes = { "first", "second" },
+                });
+
+            using var response = await client.SendAsync(request);
+
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
+
         [Theory]
         [InlineData(false, false)]
         [InlineData(true, false)]
@@ -112,6 +139,17 @@ namespace Microsoft.Identity.Web.Test
             Assert.True(result.Succeeded);
             Assert.Same(certificate, result.Result!.BindingCertificate);
             Assert.Contains("native-token", result.Result.AuthorizationHeaderValue, StringComparison.Ordinal);
+        }
+
+        private sealed class HandlerScopesAuthorizationHeaderProvider(IServiceProvider services) : BaseAuthorizationHeaderProvider(services)
+        {
+            public override Task<string> CreateAuthorizationHeaderAsync(
+                IEnumerable<string> scopes, AuthorizationHeaderProviderOptions? options = null,
+                ClaimsPrincipal? claimsPrincipal = null, CancellationToken cancellationToken = default)
+            {
+                var handlerOptions = (MicrosoftIdentityMessageHandlerOptions)options!;
+                return Task.FromResult("Custom " + string.Join("+", handlerOptions.Scopes));
+            }
         }
 
         private class LegacyAuthorizationHeaderProvider : BaseAuthorizationHeaderProvider
