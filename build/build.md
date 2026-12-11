@@ -49,17 +49,16 @@
   - 'TSA upload to Codebase: Microsoft Identity Web .NET Stamp: Azure'
   - 'Clean Agent Directories'
 
-## Certificate-backed performance benchmarks
+## Performance benchmarks
 
-The `Performance` stage in `azure-pipelines.yml` runs the two token acquisition
-benchmarks on .NET 8 for `master` builds and manually queued builds. It does not
-run for pull requests.
+The `Performance` stage in `azure-pipelines.yml` captures .NET 8 benchmark results
+after changes reach `master`, or when queued manually. It does not run for pull requests.
 
 The stage reuses `template-install-dependencies.yaml` to install the `LabAuth`
 certificate from Key Vault into `LocalMachine/My`. It selects the certificate
-using `BenchmarkCertificateThumbprint` and fails before running benchmarks if
+using `BenchmarkCertificateSubject` and fails before running benchmarks if
 the certificate is missing, lacks a private key, or is outside its validity period.
-When rotating the certificate, update both the app registration and this thumbprint.
+When rotating the certificate, retain the configured subject and update the app registration.
 No Entra client secret is needed.
 
 Packages are restored explicitly from the authenticated IDDP feed only; benchmark
@@ -80,10 +79,5 @@ errors, and a real BenchmarkDotNet report retaining measurements from a successf
 launch before a later launch fails. Logs are written to
 `artifacts\benchmark-exit-code-tests`.
 
-Reports appear in the build summary and the `token-acquisition-benchmarks`
-pipeline artifact, including BenchmarkDotNet logs when execution fails. The
-GitHub benchmark workflow is a manual-only entry point with instructions for
-queuing the ADO stage; it does not run benchmarks or access credentials. The
-existing public chart is no longer updated. Automatic regression comparison is
-deferred until an ADO baseline is established, so these runs do not enforce the
-previous 130% threshold.
+See the [benchmark guide](../docs/performance-results.md) for local commands,
+adding benchmarks, reports, and charts.

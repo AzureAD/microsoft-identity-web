@@ -131,7 +131,7 @@ stages:
     steps:
       - template: build/template-deploy-managed-identity-webapp-and-test.yaml
 
-# Live benchmarks use lab credentials and must not run on pull-request builds.
+# RequiresLab benchmarks use lab credentials and must not run on pull-request builds.
 - stage: Performance
   displayName: 'Performance (.NET 8, certificate)'
   dependsOn: []
@@ -143,6 +143,18 @@ stages:
     pool:
       vmImage: 'windows-2022'
     steps:
+      - checkout: self
+        persistCredentials: true
+        fetchDepth: 0
+      - pwsh: |
+          $ErrorActionPreference = 'Stop'
+          git fetch origin gh-pages
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot fetch the existing gh-pages branch with checkout authentication.' }
+          git push --dry-run origin FETCH_HEAD:refs/heads/gh-pages
+          if ($LASTEXITCODE -ne 0) {
+              throw 'Existing ADO GitHub checkout authentication cannot bridge to gh-pages. Stop; do not add credentials or skip live publishing.'
+          }
+        displayName: 'Check existing checkout identity can reach gh-pages push'
       - template: build/template-install-dependencies.yaml
       - powershell: |
           $ErrorActionPreference = 'Stop'
@@ -165,35 +177,27 @@ stages:
         displayName: 'Validate benchmark certificate'
         env:
           BENCHMARK_CERTIFICATE_SUBJECT: $(BenchmarkCertificateSubject)
-      - powershell: |
+      - pwsh: |
           $ErrorActionPreference = 'Stop'
           $artifactsDirectory = Join-Path (Get-Location) 'BenchmarkDotNet.Artifacts'
           New-Item -ItemType Directory -Path $artifactsDirectory -Force | Out-Null
           Write-Host '##vso[task.setvariable variable=BenchmarkStarted]true'
-
           dotnet restore --source 'https://identitydivision.pkgs.visualstudio.com/_packaging/IDDP/nuget/v3/index.json'
           if ($LASTEXITCODE -ne 0) {
               throw "Benchmark restore failed with exit code $LASTEXITCODE."
           }
-
-          dotnet run --configuration Release --framework net8.0 --no-restore -- --filter 'Benchmarks.TokenAcquisitionBenchmark.*' --exporters json
-          if ($LASTEXITCODE -ne 0) {
-              throw "Token acquisition benchmarks failed with exit code $LASTEXITCODE."
+          foreach ($category in @('Offline', 'RequiresLab')) {
+              $categoryDirectory = Join-Path $artifactsDirectory $category
+              & '..\tests\PerformanceTests\Invoke-BenchmarkRun.ps1' `
+                  -Category $category -ArtifactsDirectory $categoryDirectory -RunnerArguments @(
+                      'run', '--configuration', 'Release', '--framework', 'net8.0', '--no-restore', '--')
+              Get-ChildItem -LiteralPath $categoryDirectory -Recurse -Filter '*-report-github.md' |
+                  ForEach-Object { Write-Host "##vso[task.uploadsummary]$($_.FullName)" }
+              & '..\tests\PerformanceTests\Publish-BenchmarkInbox.ps1' `
+                  -Category $category -AggregatePath (Join-Path $categoryDirectory 'aggregate.json') `
+                  -WorktreePath (Join-Path $artifactsDirectory "inbox-$category")
           }
-
-          $reportPath = Join-Path $artifactsDirectory 'results\Benchmarks.TokenAcquisitionBenchmark-report-full-compressed.json'
-          $report = Get-Content -LiteralPath $reportPath -Raw | ConvertFrom-Json
-          $results = @($report.Benchmarks)
-          if ($results.Count -ne 2 -or @($results | Where-Object { $null -eq $_.Statistics -or $_.Statistics.N -le 0 -or $_.Statistics.Mean -le 0 }).Count -ne 0) {
-              throw 'Both token acquisition benchmarks must produce measurements.'
-          }
-
-          $summaryPath = Join-Path $artifactsDirectory 'results\Benchmarks.TokenAcquisitionBenchmark-report-github.md'
-          if (-not (Test-Path -LiteralPath $summaryPath)) {
-              throw 'The benchmark summary report was not generated.'
-          }
-          Write-Host "##vso[task.uploadsummary]$summaryPath"
-        displayName: 'Run token acquisition benchmarks'
+        displayName: 'Run and queue Offline and RequiresLab benchmark categories'
         workingDirectory: '$(Build.SourcesDirectory)\benchmark'
         env:
           AzureAd__ClientCredentials__0__SourceType: StoreWithDistinguishedName
