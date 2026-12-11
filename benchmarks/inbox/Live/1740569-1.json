@@ -1,0 +1,32 @@
+{
+  "SchemaVersion": 1,
+  "Repository": "AzureAD/microsoft-identity-web",
+  "DefinitionId": 3100,
+  "RunId": "1740569-1",
+  "Category": "Live",
+  "Profile": "windows2022-net8",
+  "SourceSha": "0f44072a139d7897ea7e85d8d53038e51b69d3d3",
+  "SourceBranch": "refs/heads/feat/performance-results-harness",
+  "Reason": "Manual",
+  "CollectedUtc": "2026-12-11T15:47:54.0094411+00:00",
+  "Report": {
+    "Benchmarks": [
+      {
+        "FullName": "Benchmarks.TokenAcquisitionBenchmark.CreateAuthorizationHeaderAsync",
+        "Statistics": {
+          "Mean": 29352.88443729795,
+          "StandardDeviation": 8604.695762148636,
+          "N": 58
+        }
+      },
+      {
+        "FullName": "Benchmarks.TokenAcquisitionBenchmark.GetTokenAcquirerAsync",
+        "Statistics": {
+          "Mean": 24580.027961730957,
+          "StandardDeviation": 260.77336998192254,
+          "N": 56
+        }
+      }
+    ]
+  }
+}
