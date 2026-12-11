@@ -1555,12 +1555,14 @@ namespace Microsoft.Identity.Web.Test
                     "user-" + name, "refresh-" + name, name == "BlueprintB" ? -1 : 3599));
                 await provider.CreateAuthorizationHeaderForUserAsync(scopes, options);
             }
+#pragma warning disable CS0618 // Intentionally exercise legacy secret-based cache compatibility.
             var legacyClient = ConfidentialClientApplicationBuilder.Create(test.AgentId)
                 .WithAuthority("https://login.microsoftonline.com/10c419d4-4a50-45b2-aa4e-919fb84df24f")
                 .WithClientSecret("test-only-legacy-secret")
                 .WithHttpClientFactory(test.Http)
                 .WithCacheOptions(CacheOptions.EnableSharedCacheOptions)
                 .Build();
+#pragma warning restore CS0618
             test.Http.AddMockHandler(CreateUserFicTokenHandler("legacy-user", "legacy-refresh"));
             await ((IByUserFederatedIdentityCredential)legacyClient).AcquireTokenByUserFederatedIdentityCredential(
                 scopes, AgentTestUsername, "legacy-instance").ExecuteAsync();
@@ -1601,12 +1603,14 @@ namespace Microsoft.Identity.Web.Test
         {
             // Arrange
             var test = CreateAgentCacheTest();
+#pragma warning disable CS0618 // Intentionally exercise legacy secret-based cache compatibility.
             var legacyClient = ConfidentialClientApplicationBuilder.Create(test.AgentId)
                 .WithAuthority("https://login.microsoftonline.com/10c419d4-4a50-45b2-aa4e-919fb84df24f")
                 .WithClientSecret("test-only-legacy-secret")
                 .WithHttpClientFactory(test.Http)
                 .WithExperimentalFeatures()
                 .Build();
+#pragma warning restore CS0618
             test.Services.GetRequiredService<TokenCacheProviders.IMsalTokenCacheProvider>().Initialize(legacyClient.AppTokenCache);
             test.Http.AddMockHandler(CreateClientCredentialsTokenHandler("legacy-token"));
             var legacyBuilder = legacyClient.AcquireTokenForClient(new[] { "https://graph.microsoft.com/.default" })

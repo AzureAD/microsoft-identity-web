@@ -345,7 +345,9 @@ namespace Microsoft.Identity.Web.Test
             {
                 Assert.NotNull(results[i]);
                 Assert.Equal("test-client-id", results[i].ClientId);
+#pragma warning disable CS0618 // Intentionally verify the legacy MSAL options round trip.
                 Assert.Equal("test-client-secret", results[i].ClientSecret);
+#pragma warning restore CS0618
                 Assert.Equal("test-tenant-id", results[i].TenantId);
             }
         }

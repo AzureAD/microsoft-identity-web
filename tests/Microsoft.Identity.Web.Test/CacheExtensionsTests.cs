@@ -164,6 +164,7 @@ namespace Microsoft.Identity.Web.Test
             using (mockHttpClient.AddMockHandler(MockHttpCreator.CreateClientCredentialTokenHandler()))
             using (mockHttpClient.AddMockHandler(MockHttpCreator.CreateClientCredentialTokenHandler()))
             {
+#pragma warning disable CS0618 // Intentionally exercise secret-based cache compatibility.
                 var confidentialApp = ConfidentialClientApplicationBuilder
                                .Create(TestConstants.ClientId)
                                .WithAuthority(TestConstants.AuthorityCommonTenant)
@@ -171,6 +172,7 @@ namespace Microsoft.Identity.Web.Test
                                .WithInstanceDiscovery(false)
                                .WithClientSecret(TestConstants.ClientSecret)
                                .Build();
+#pragma warning restore CS0618
 
                 var distributedCache = new TestDistributedCache();
                 confidentialApp.AddDistributedTokenCache(services =>
@@ -253,6 +255,7 @@ namespace Microsoft.Identity.Web.Test
                         Options.Create(new MsalMemoryTokenCacheOptions()),
                         cachePartition: cachePartition);
 
+#pragma warning disable CS0618 // Intentionally exercise secret-based cache compatibility.
                 var confidentialApp = ConfidentialClientApplicationBuilder
                                     .Create(TestConstants.ClientId)
                                     .WithAuthority(TestConstants.AuthorityCommonTenant)
@@ -260,6 +263,7 @@ namespace Microsoft.Identity.Web.Test
                                     .WithInstanceDiscovery(false)
                                     .WithClientSecret(TestConstants.ClientSecret)
                                     .Build();
+#pragma warning restore CS0618
 
                 await msalMemoryTokenCacheProvider.InitializeAsync(confidentialApp.AppTokenCache);
 
@@ -318,12 +322,14 @@ namespace Microsoft.Identity.Web.Test
                 mockHttp.AddMockHandler(tokenHandler);
             }
 
+#pragma warning disable CS0618 // Intentionally exercise secret-based cache compatibility.
             var confidentialApp = ConfidentialClientApplicationBuilder
                            .Create(TestConstants.ClientId)
                            .WithAuthority(TestConstants.AuthorityCommonTenant)
                            .WithHttpClientFactory(mockHttp)
                            .WithClientSecret(TestConstants.ClientSecret)
                            .Build();
+#pragma warning restore CS0618
 
             switch (cacheType)
             {
@@ -360,11 +366,13 @@ namespace Microsoft.Identity.Web.Test
             Assert.Equal(result.AuthenticationResultMetadata.CacheLevel, expectedCacheLevel);
         }
 
+#pragma warning disable CS0618 // Intentionally exercise secret-based cache compatibility.
         private IConfidentialClientApplication CreateCca() =>
                         ConfidentialClientApplicationBuilder
                            .Create(TestConstants.ClientId)
                            .WithAuthority(TestConstants.AuthorityCommonTenant)
                            .WithClientSecret(TestConstants.ClientSecret)
                            .Build();
+#pragma warning restore CS0618
     }
 }
