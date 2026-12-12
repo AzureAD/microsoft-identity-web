@@ -13,5 +13,13 @@ namespace Microsoft.Identity.Web
         /// Default is false.
         /// </summary>
         public bool EnablePiiLogging { get; set; }
+
+        /// <summary>
+        /// Log complete security artifacts (for instance, the full token) instead of
+        /// the "Security Artifact of type ... is hidden" placeholder.
+        /// Only applies when <see cref="EnablePiiLogging"/> is also true.
+        /// Default is false. Do not enable in production.
+        /// </summary>
+        public bool LogCompleteSecurityArtifact { get; set; }
     }
 }
