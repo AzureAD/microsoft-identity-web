@@ -35,6 +35,12 @@ namespace Microsoft.Identity.Web
             LoggingOptions logOptions = new LoggingOptions();
             configurationSection?.Bind(logOptions);
             IdentityModelEventSource.ShowPII = logOptions.EnablePiiLogging;
+
+            // Only turn this on, never off, so a value set in code before the builder runs is kept.
+            if (logOptions.EnablePiiLogging && logOptions.LogCompleteSecurityArtifact)
+            {
+                IdentityModelEventSource.LogCompleteSecurityArtifact = true;
+            }
         }
 
         /*

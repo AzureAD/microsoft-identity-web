@@ -274,6 +274,21 @@ Use `appsettings.{Environment}.json` for per-environment settings:
 }
 ```
 
+### Logging complete tokens
+
+Even with PII logging on, IdentityModel hides the token itself and logs `[Security Artifact of type '...' is hidden]`. To log the complete token while debugging validation problems, also set `LogCompleteSecurityArtifact`. It only takes effect together with `EnablePiiLogging`:
+
+```json
+{
+  "AzureAd": {
+    "EnablePiiLogging": true,
+    "LogCompleteSecurityArtifact": true  // ⚠️ Logs bearer tokens. Local debugging ONLY
+  }
+}
+```
+
+Anyone who can read these logs can replay the logged tokens until they expire.
+
 ### Programmatic PII Control
 
 For conditional PII logging based on environment:
