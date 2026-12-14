@@ -130,6 +130,16 @@ The sidecar is designed to run in containerized environments. Choose the appropr
 - [DockerFile.NanoServer](./DockerFile.NanoServer) is used for building a nanoserver image from previously build binaries
 - [DockerFile.AzureLinux](./Dockerfile.AzureLinux) is used for building an azure linux 3.0 image from previously build binaries
 
+The Azure Linux image (`mcr.microsoft.com/entra-sdk/auth-sidecar:<version>-azurelinux3.0-distroless`) is published as a multi-architecture image supporting `linux/amd64` and `linux/arm64`; the container runtime pulls the variant matching the host. The Nano Server image supports `windows/amd64` only.
+
+To build the Azure Linux image locally, publish each runtime into a per-architecture folder in the build context, then build both platforms:
+
+```pwsh
+dotnet publish -c Release -r linux-x64 --self-contained false -o ctx/app/publish/amd64
+dotnet publish -c Release -r linux-arm64 --self-contained false -o ctx/app/publish/arm64
+docker buildx build --platform linux/amd64,linux/arm64 -f Dockerfile.AzureLinux ctx
+```
+
 **Configuring Client Credentials for Containers:**
 
 When deploying the sidecar in containerized environments (Kubernetes, AKS, Docker) with **Azure AD Workload Identity**, configure client credentials using environment variables:
