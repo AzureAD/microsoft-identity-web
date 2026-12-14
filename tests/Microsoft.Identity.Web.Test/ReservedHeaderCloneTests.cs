@@ -4,14 +4,13 @@
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Reflection;
+using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
 
 namespace Microsoft.Identity.Web.Test
 {
-    // Verifies reserved headers are dropped when a request is cloned (challenge retry / mTLS PoP),
-    // consistently with ExtraHeaderParameters handling, and that the reserved X-MS-TOKEN- prefix
-    // covers the whole X-MS-TOKEN-* family.
+    // Configured extra headers remain filtered, but explicit caller headers survive request cloning.
     public class ReservedHeaderCloneTests
     {
         [Theory]
@@ -40,11 +39,13 @@ namespace Microsoft.Identity.Web.Test
         }
 
         [Fact]
-        public async Task CloneHttpRequestMessageAsync_DropsReservedHeaders_KeepsOrdinaryHeaders()
+        public async Task CloneHttpRequestMessageAsync_PreservesExplicitHeaders_ExceptRegeneratedAuthorization()
         {
             // Arrange: an original request carrying Authorization, reserved headers, and an ordinary one.
-            var original = new HttpRequestMessage(HttpMethod.Get, "https://example.com/resource");
+            using var original = new HttpRequestMessage(HttpMethod.Get, "https://example.com/resource");
             original.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "sample-token");
+            original.Headers.Host = "caller.example.com";
+            original.Headers.TryAddWithoutValidation("Cookie", "session=caller");
             original.Headers.TryAddWithoutValidation("X-MS-CLIENT-PRINCIPAL", "sample-principal");
             original.Headers.TryAddWithoutValidation("X-MS-TOKEN-EXAMPLE-ACCESS-TOKEN", "sample-token-value");
             original.Headers.TryAddWithoutValidation("X-Forwarded-For", "10.0.0.1");
@@ -55,15 +56,16 @@ namespace Microsoft.Identity.Web.Test
                 "CloneHttpRequestMessageAsync",
                 BindingFlags.NonPublic | BindingFlags.Static);
             Assert.NotNull(method);
-            var clone = await (Task<HttpRequestMessage>)method!.Invoke(null, new object[] { original })!;
+            using var clone = await (Task<HttpRequestMessage>)method!.Invoke(null, new object[] { original, CancellationToken.None })!;
 
-            // Assert: reserved headers (and Authorization, set later by the handler) are not copied.
+            // Assert: only Authorization is regenerated; existing caller headers retain their values.
             Assert.False(clone.Headers.Contains("Authorization"));
-            Assert.False(clone.Headers.Contains("X-MS-CLIENT-PRINCIPAL"));
-            Assert.False(clone.Headers.Contains("X-MS-TOKEN-EXAMPLE-ACCESS-TOKEN"));
-            Assert.False(clone.Headers.Contains("X-Forwarded-For"));
-            // Ordinary header survives the clone.
-            Assert.True(clone.Headers.Contains("X-Custom-Header"));
+            Assert.Equal("caller.example.com", clone.Headers.Host);
+            Assert.Equal("session=caller", Assert.Single(clone.Headers.GetValues("Cookie")));
+            Assert.Equal("sample-principal", Assert.Single(clone.Headers.GetValues("X-MS-CLIENT-PRINCIPAL")));
+            Assert.Equal("sample-token-value", Assert.Single(clone.Headers.GetValues("X-MS-TOKEN-EXAMPLE-ACCESS-TOKEN")));
+            Assert.Equal("10.0.0.1", Assert.Single(clone.Headers.GetValues("X-Forwarded-For")));
+            Assert.Equal("keep-me", Assert.Single(clone.Headers.GetValues("X-Custom-Header")));
         }
     }
 }
