@@ -10,6 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Microsoft.Identity.Abstractions;
 using Microsoft.Identity.Web.Sidecar;
+using Microsoft.Identity.Web.Sidecar.Configuration;
 using Microsoft.Identity.Web.TokenCacheProviders.InMemory;
 using Moq;
 using Xunit;
@@ -103,12 +104,22 @@ public class TokenAcquisitionResourceTests(SidecarApiFactory factory) : IClassFi
     public void InvalidResourceLimits_FailStartup(string setting, string value)
     {
         // Arrange
-        using var application = factory.WithWebHostBuilder(builder =>
-            builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
-                new Dictionary<string, string?> { [$"Sidecar:{setting}"] = value })));
+        // Run the host's startup validator directly; WebApplicationFactory can surface
+        // ObjectDisposedException instead when the application fails to start.
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { [$"Sidecar:{setting}"] = value })
+            .Build();
+        var services = new ServiceCollection();
+        Program.AddSidecarOptions(services, configuration);
+        using var serviceProvider = services.BuildServiceProvider();
 
-        // Act & Assert
-        Assert.Throws<OptionsValidationException>(() => application.CreateClient());
+        // Act
+        var exception = Assert.Throws<OptionsValidationException>(
+            () => serviceProvider.GetRequiredService<IStartupValidator>().Validate());
+
+        // Assert
+        Assert.Equal(typeof(SidecarOptions), exception.OptionsType);
+        Assert.Equal($"{setting} must be positive.", Assert.Single(exception.Failures));
     }
 
     private sealed class TokenCacheWriter(IMemoryCache cache, IOptions<MsalMemoryTokenCacheOptions> options)

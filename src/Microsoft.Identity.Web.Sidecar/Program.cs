@@ -62,11 +62,7 @@ public class Program
         builder.Services.AddAgentIdentities()
                .AddDownstreamApis(builder.Configuration.GetSection("DownstreamApis"));
 
-        builder.Services.AddOptions<SidecarOptions>()
-            .Bind(builder.Configuration.GetSection("Sidecar"))
-            .Validate(options => options.TokenCacheSizeLimitBytes > 0, "TokenCacheSizeLimitBytes must be positive.")
-            .Validate(options => options.TokenAcquisitionPermitLimit > 0, "TokenAcquisitionPermitLimit must be positive.")
-            .ValidateOnStart();
+        AddSidecarOptions(builder.Services, builder.Configuration);
 
         builder.Services.AddRateLimiter(options =>
         {
@@ -147,6 +143,17 @@ public class Program
         }
 
         return builder;
+    }
+
+    [RequiresUnreferencedCode("Binding SidecarOptions from configuration uses reflection")]
+    [RequiresDynamicCode("Binding SidecarOptions from configuration uses reflection")]
+    internal static void AddSidecarOptions(IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddOptions<SidecarOptions>()
+            .Bind(configuration.GetSection("Sidecar"))
+            .Validate(options => options.TokenCacheSizeLimitBytes > 0, "TokenCacheSizeLimitBytes must be positive.")
+            .Validate(options => options.TokenAcquisitionPermitLimit > 0, "TokenAcquisitionPermitLimit must be positive.")
+            .ValidateOnStart();
     }
 
     private static void ConfigureAuthN(WebApplicationBuilder builder)
