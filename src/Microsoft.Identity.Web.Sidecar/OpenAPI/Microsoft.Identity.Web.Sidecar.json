@@ -239,6 +239,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Too Many Requests"
           }
         }
       }
@@ -437,6 +440,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Too Many Requests"
           }
         }
       }
@@ -635,6 +641,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Too Many Requests"
           }
         }
       }
@@ -833,6 +842,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Too Many Requests"
           }
         }
       }

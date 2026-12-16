@@ -18,8 +18,9 @@ namespace Microsoft.Identity.Web.Extensibility
     /// <remarks>
     /// Also implements <see cref="IAuthorizationHeaderProvider2"/> (added in
     /// Microsoft.Identity.Abstractions 12.3.0) so subclasses automatically expose the
-    /// metadata-rich header-creation surface without needing to opt in. Override the
-    /// <c>CreateAuthorizationHeaderInformation*</c> virtuals to customize that path.
+    /// metadata-rich header-creation surface without needing to opt in. Legacy generic header
+    /// overrides are preserved for non-native-token-binding requests. Override the
+    /// <c>CreateAuthorizationHeaderInformation*</c> virtuals to return binding metadata.
     /// </remarks>
     public class BaseAuthorizationHeaderProvider : IAuthorizationHeaderProvider2
     {
@@ -34,9 +35,13 @@ namespace Microsoft.Identity.Web.Extensibility
             // is an implementation detail.
             var _tokenAcquisition = serviceProvider.GetRequiredService<ITokenAcquisition>();
             _headerProvider = new DefaultAuthorizationHeaderProvider(_tokenAcquisition);
+            Func<IEnumerable<string>, AuthorizationHeaderProviderOptions?, ClaimsPrincipal?, CancellationToken, Task<string>> legacyHeader =
+                CreateAuthorizationHeaderAsync;
+            _hasLegacyHeaderOverride = legacyHeader.Method.DeclaringType != typeof(BaseAuthorizationHeaderProvider);
         }
 
         private readonly IAuthorizationHeaderProvider2 _headerProvider;
+        private readonly bool _hasLegacyHeaderOverride;
 
         /// <inheritdoc/>
         public virtual Task<string> CreateAuthorizationHeaderForUserAsync(IEnumerable<string> scopes, AuthorizationHeaderProviderOptions? authorizationHeaderProviderOptions = null, ClaimsPrincipal? claimsPrincipal = null, CancellationToken cancellationToken = default)
@@ -67,7 +72,7 @@ namespace Microsoft.Identity.Web.Extensibility
         /// <inheritdoc/>
         /// <remarks>
         /// Default implementation delegates to <see cref="DefaultAuthorizationHeaderProvider"/>; override to inject
-        /// custom logic while still receiving the binding certificate and token-acquisition metadata for free.
+        /// custom logic while still receiving the binding certificate and token-acquisition metadata.
         /// </remarks>
         public virtual Task<OperationResult<AuthorizationHeaderInformation, AuthorizationHeaderError>> CreateAuthorizationHeaderInformationForUserAsync(
             IEnumerable<string> scopes,
@@ -95,17 +100,27 @@ namespace Microsoft.Identity.Web.Extensibility
         }
 
         /// <inheritdoc/>
-        public virtual Task<OperationResult<AuthorizationHeaderInformation, AuthorizationHeaderError>> CreateAuthorizationHeaderInformationAsync(
+        public virtual async Task<OperationResult<AuthorizationHeaderInformation, AuthorizationHeaderError>> CreateAuthorizationHeaderInformationAsync(
             IEnumerable<string> scopes,
             AuthorizationHeaderProviderOptions? options = null,
             ClaimsPrincipal? claimsPrincipal = null,
             CancellationToken cancellationToken = default)
         {
-            return _headerProvider.CreateAuthorizationHeaderInformationAsync(
+            // Before rich dispatch, custom protocols reached the legacy virtual. Keep that extension
+            // point while leaving native token binding on its existing certificate-aware path.
+            if (_hasLegacyHeaderOverride
+                && !string.Equals(options?.ProtocolScheme, Constants.TokenBindingProtocolScheme, StringComparison.OrdinalIgnoreCase))
+            {
+                string header = await CreateAuthorizationHeaderAsync(scopes, options, claimsPrincipal, cancellationToken).ConfigureAwait(false);
+                return new OperationResult<AuthorizationHeaderInformation, AuthorizationHeaderError>(
+                    new AuthorizationHeaderInformation { AuthorizationHeaderValue = header });
+            }
+
+            return await _headerProvider.CreateAuthorizationHeaderInformationAsync(
                 scopes,
                 options,
                 claimsPrincipal,
-                cancellationToken);
+                cancellationToken).ConfigureAwait(false);
         }
     }
 }
