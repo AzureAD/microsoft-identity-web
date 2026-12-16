@@ -1,3 +1,39 @@
+## 4.19.0
+
+### Bug fixes
+- Honor `TokenAcquisitionOptions.ForceRefresh` when acquiring managed-identity tokens, so callers requesting a refresh do not reuse a cached token. See [#4146](https://github.com/AzureAD/microsoft-identity-web/pull/4146).
+- Align OWIN home-account identifier handling with code-only and hybrid sign-in event ordering, applying redeemed identifiers to the current ticket or handing them off through request-local state. See [#4136](https://github.com/AzureAD/microsoft-identity-web/pull/4136).
+
+### Dependency updates
+- Update `Microsoft.Identity.Client` and `Microsoft.Identity.Client.KeyAttestation` from 4.90.1 to 4.93.0. Applications with direct references must use compatible versions at least as high as these minimums. See [#4163](https://github.com/AzureAD/microsoft-identity-web/pull/4163).
+- Remove unused SAML and WS-Federation dependencies from the OWIN package. Applications that directly use those libraries must reference them explicitly rather than relying on IdWeb to bring them in transitively. See [#4151](https://github.com/AzureAD/microsoft-identity-web/pull/4151).
+
+### Documentation and samples
+- Block HTTP access to `appsettings.json` in the OWIN samples and document the corresponding IIS configuration and deployment migration steps. Updating the NuGet package does not apply the IIS rule to existing deployments; follow the [OWIN configuration guidance](https://github.com/AzureAD/microsoft-identity-web/blob/master/docs/frameworks/owin.md#appsettingsjson-alternative). See [#4155](https://github.com/AzureAD/microsoft-identity-web/pull/4155).
+
+### Source-only additions
+- Add the initial Native AOT project and API layer. The project is not packable and does not add a Native AOT NuGet package to this release. See [#4150](https://github.com/AzureAD/microsoft-identity-web/pull/4150).
+
+## 4.18.0
+
+### New features
+- Add `IAuthenticationRetryPolicy` and `AuthenticationRetryContext` so applications can customize retry decisions for token acquisition and mTLS requests, including service-specific certificate failures. See [#4129](https://github.com/AzureAD/microsoft-identity-web/pull/4129).
+
+### Bug fixes
+- Improve on-behalf-of (OBO) token cache handling. Long-running sessions created before upgrading must be reinitialized. See [OBO cache upgrade guidance](docs/authentication/token-cache/token-cache-README.md#obo-cache-upgrade-guidance).
+
+## 4.17.0
+
+### New features
+- Add an `AddMicrosoftIdentityMessageHandler(IConfiguration)` overload so callers can bind authentication options directly from a configuration section without supplying a redundant section name. The existing overload remains supported. See [#4124](https://github.com/AzureAD/microsoft-identity-web/pull/4124).
+
+### Bug fixes
+- Allow built-in managed-identity, assertion-file, and OIDC federated credentials to recover after a failed load instead of being permanently skipped. Explicit skip settings and successful credential and token caching are preserved. See [#4100](https://github.com/AzureAD/microsoft-identity-web/pull/4100).
+- Isolate mutable token-acquisition request options so request-specific parameters do not modify shared Downstream API, authorization-header, FIC, or Graph configuration. Preserve custom Graph option cloning and long-running session-key output. See [#4013](https://github.com/AzureAD/microsoft-identity-web/pull/4013).
+
+### Dependencies updates
+- Raise the .NET 10 ASP.NET Core authentication and Data Protection dependency minimums to 10.0.13. See [#4107](https://github.com/AzureAD/microsoft-identity-web/pull/4107).
+
 ## 4.16.1
 
 ### Security fixes

@@ -48,3 +48,42 @@
   - Publish Security Analysis Logs'
   - 'TSA upload to Codebase: Microsoft Identity Web .NET Stamp: Azure'
   - 'Clean Agent Directories'
+
+## Certificate-backed performance benchmarks
+
+The `Performance` stage in `azure-pipelines.yml` runs the two token acquisition
+benchmarks on .NET 8 for `master` builds and manually queued builds. It does not
+run for pull requests.
+
+The stage reuses `template-install-dependencies.yaml` to install the `LabAuth`
+certificate from Key Vault into `LocalMachine/My`. It selects the certificate
+using `BenchmarkCertificateThumbprint` and fails before running benchmarks if
+the certificate is missing, lacks a private key, or is outside its validity period.
+When rotating the certificate, update both the app registration and this thumbprint.
+No Entra client secret is needed.
+
+Packages are restored explicitly from the authenticated IDDP feed only; benchmark
+execution disables implicit restore. The benchmark executable returns a nonzero
+exit code for empty, invalid, or failed runs, including a failed launch after an
+earlier launch produced measurements. Informational commands such as `--help`
+and `--list flat` still return success.
+
+After building `benchmark\Benchmarks.csproj` in Release, run the credential-free
+exit-code regressions with PowerShell 7.4 or later:
+
+```powershell
+pwsh -NoProfile -File .\tests\PerformanceTests\Test-BenchmarkExitCode.ps1
+```
+
+These checks cover CLI discovery/help, invalid and empty selections, validation
+errors, and a real BenchmarkDotNet report retaining measurements from a successful
+launch before a later launch fails. Logs are written to
+`artifacts\benchmark-exit-code-tests`.
+
+Reports appear in the build summary and the `token-acquisition-benchmarks`
+pipeline artifact, including BenchmarkDotNet logs when execution fails. The
+GitHub benchmark workflow is a manual-only entry point with instructions for
+queuing the ADO stage; it does not run benchmarks or access credentials. The
+existing public chart is no longer updated. Automatic regression comparison is
+deferred until an ADO baseline is established, so these runs do not enforce the
+previous 130% threshold.

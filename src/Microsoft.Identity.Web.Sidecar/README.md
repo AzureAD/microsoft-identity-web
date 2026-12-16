@@ -130,6 +130,16 @@ The sidecar is designed to run in containerized environments. Choose the appropr
 - [DockerFile.NanoServer](./DockerFile.NanoServer) is used for building a nanoserver image from previously build binaries
 - [DockerFile.AzureLinux](./Dockerfile.AzureLinux) is used for building an azure linux 3.0 image from previously build binaries
 
+The Azure Linux image (`mcr.microsoft.com/entra-sdk/auth-sidecar:<version>-azurelinux3.0-distroless`) is published as a multi-architecture image supporting `linux/amd64` and `linux/arm64`; the container runtime pulls the variant matching the host. The Nano Server image supports `windows/amd64` only.
+
+To build the Azure Linux image locally, publish each runtime into a per-architecture folder in the build context, then build both platforms:
+
+```pwsh
+dotnet publish -c Release -r linux-x64 --self-contained false -o ctx/app/publish/amd64
+dotnet publish -c Release -r linux-arm64 --self-contained false -o ctx/app/publish/arm64
+docker buildx build --platform linux/amd64,linux/arm64 -f Dockerfile.AzureLinux ctx
+```
+
 **Configuring Client Credentials for Containers:**
 
 When deploying the sidecar in containerized environments (Kubernetes, AKS, Docker) with **Azure AD Workload Identity**, configure client credentials using environment variables:
@@ -194,6 +204,28 @@ Agent identity parameters are also subject to the per-route override flag:
 - `AgentUsername=upn@contoso.com`
 - `AgentUserId=<oid>`
 
+### Token acquisition resource limits
+
+The sidecar uses a dedicated token cache, bounded to 64 MiB of serialized entries by default,
+without imposing size requirements on unrelated framework caches. Each distinct long-running
+OBO session key, including one supplied through `optionsOverride`, uses its own cache entry.
+Entries retain their configured absolute expiration (14 days by default, or a shorter
+MSAL-suggested lifetime); capacity pressure can evict entries earlier. Long-running jobs must
+handle cache misses.
+
+All four token-acquisition/downstream routes share a process-wide fixed-window rate limit
+of 1,000 requests per second, with no queue. Excess requests return HTTP 429. Validation and
+health probes do not consume these permits. Both limits must be positive:
+
+```json
+{
+  "Sidecar": {
+    "TokenCacheSizeLimitBytes": 67108864,
+    "TokenAcquisitionPermitLimit": 1000
+  }
+}
+```
+
 ### Response contract
 
 - `/AuthorizationHeader*` returns `{ "authorizationHeader": "Bearer ey..." }`.
@@ -204,9 +236,10 @@ Agent identity parameters are also subject to the per-route override flag:
 
 - This API is only for usage as a sidecar. This API should not be publicly callable as it
   allows the caller to acquire tokens on behalf of the applications identity.
-- Outside of development environments, the sidecar restricts requests to loopback callers and
-  validates the request `Host` header against local host names. The `/healthz` endpoint is exempt
-  from both checks so orchestrator liveness/readiness probes continue to work.
+- Outside of development environments, the sidecar accepts requests only from loopback callers
+  (`127.0.0.1` or `::1`) and validates the request `Host` header against local host names. The
+  `/healthz` endpoint is exempt from both checks so orchestrator liveness/readiness probes continue
+  to work.
 - Inbound PoP binds to the `original-method`/`original-uri` headers supplied by the co-located
   calling application; the sidecar does not independently observe the downstream request. The
   `ts`-based freshness check (default five minutes) is not a replay cache, and server nonce is not

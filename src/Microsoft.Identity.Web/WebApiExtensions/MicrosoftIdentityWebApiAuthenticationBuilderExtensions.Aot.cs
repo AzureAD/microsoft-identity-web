@@ -83,6 +83,7 @@ namespace Microsoft.Identity.Web
             {
                 builder.AddJwtBearer(jwtBearerScheme);
             }
+            AddMicrosoftIdentityJwtBearerHandler(builder.Services, jwtBearerScheme);
 
             // Set Authority during Configure phase so that ASP.NET's built-in JwtBearerPostConfigureOptions can create the ConfigurationManager from it.
             builder.Services.AddOptions<JwtBearerOptions>(jwtBearerScheme)
