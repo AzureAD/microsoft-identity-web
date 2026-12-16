@@ -194,6 +194,28 @@ Agent identity parameters are also subject to the per-route override flag:
 - `AgentUsername=upn@contoso.com`
 - `AgentUserId=<oid>`
 
+### Token acquisition resource limits
+
+The sidecar uses a dedicated token cache, bounded to 64 MiB of serialized entries by default,
+without imposing size requirements on unrelated framework caches. Each distinct long-running
+OBO session key, including one supplied through `optionsOverride`, uses its own cache entry.
+Entries retain their configured absolute expiration (14 days by default, or a shorter
+MSAL-suggested lifetime); capacity pressure can evict entries earlier. Long-running jobs must
+handle cache misses.
+
+All four token-acquisition/downstream routes share a process-wide fixed-window rate limit
+of 1,000 requests per second, with no queue. Excess requests return HTTP 429. Validation and
+health probes do not consume these permits. Both limits must be positive:
+
+```json
+{
+  "Sidecar": {
+    "TokenCacheSizeLimitBytes": 67108864,
+    "TokenAcquisitionPermitLimit": 1000
+  }
+}
+```
+
 ### Response contract
 
 - `/AuthorizationHeader*` returns `{ "authorizationHeader": "Bearer ey..." }`.

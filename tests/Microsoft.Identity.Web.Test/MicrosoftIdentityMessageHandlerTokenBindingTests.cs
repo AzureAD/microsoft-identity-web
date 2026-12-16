@@ -3,11 +3,15 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
 using System.Security.Claims;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Configuration;
@@ -30,6 +34,849 @@ namespace Microsoft.Identity.Web.Test
         public MicrosoftIdentityMessageHandlerTokenBindingTests()
         {
             _mockLogger = Substitute.For<ILogger<MicrosoftIdentityMessageHandler>>();
+        }
+
+        [Fact]
+        public async Task SendAsync_ClaimsRetry_DisposesUnreadChallengeBeforeReusingConstrainedClient()
+        {
+            // Arrange
+            using var certificate = CreateTestCertificate();
+            using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            using var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            string address = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/resource";
+            int connections = 0;
+            Task server = ServeChallengeAndSuccessAsync();
+            async Task ServeChallengeAndSuccessAsync()
+            {
+                using var firstConnection = await listener.AcceptTcpClientAsync(cancellation.Token);
+                connections++;
+                using var firstStream = firstConnection.GetStream();
+                using var firstReader = new StreamReader(firstStream, Encoding.ASCII, false, 1024, leaveOpen: true);
+                while (!string.IsNullOrEmpty(await firstReader.ReadLineAsync(cancellation.Token)))
+                {
+                }
+
+                byte[] challenge = Encoding.ASCII.GetBytes(
+                    "HTTP/1.1 401 Unauthorized\r\nContent-Length: 1000000\r\n" +
+                    "WWW-Authenticate: Bearer error=\"insufficient_claims\", claims=\"eyJhY2Nlc3NfdG9rZW4iOnt9fQ==\"\r\n\r\n");
+                await firstStream.WriteAsync(challenge, cancellation.Token);
+                await firstStream.FlushAsync(cancellation.Token);
+
+                // Keep the first response body unread and its connection open until the retry arrives.
+                using var secondConnection = await listener.AcceptTcpClientAsync(cancellation.Token);
+                connections++;
+                using var secondStream = secondConnection.GetStream();
+                using var secondReader = new StreamReader(secondStream, Encoding.ASCII, false, 1024, leaveOpen: true);
+                while (!string.IsNullOrEmpty(await secondReader.ReadLineAsync(cancellation.Token)))
+                {
+                }
+
+                await secondStream.WriteAsync(
+                    Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"), cancellation.Token);
+            }
+
+            var provider = Substitute.For<IAuthorizationHeaderProvider2>();
+            provider.CreateAuthorizationHeaderInformationAsync(
+                Arg.Any<IEnumerable<string>>(), Arg.Any<AuthorizationHeaderProviderOptions>(),
+                Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>())
+                .Returns(new OperationResult<AuthorizationHeaderInformation, AuthorizationHeaderError>(
+                    new AuthorizationHeaderInformation { AuthorizationHeaderValue = "Custom token", BindingCertificate = certificate }));
+            using var certificateClient = new HttpClient(new SocketsHttpHandler
+            {
+                MaxConnectionsPerServer = 1,
+                MaxResponseDrainSize = 0,
+            });
+            var factory = Substitute.For<IMsalMtlsHttpClientFactory>();
+            factory.GetHttpClient(certificate).Returns(certificateClient);
+            using var client = new HttpClient(new MicrosoftIdentityMessageHandler(provider,
+                new MicrosoftIdentityMessageHandlerOptions { ProtocolScheme = "Custom", Scopes = { "scope" } },
+                factory, _mockLogger));
+
+            try
+            {
+                // Act
+                using var response = await client.GetAsync(address, cancellation.Token);
+                await server;
+
+                // Assert
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                Assert.Equal("ok", await response.Content.ReadAsStringAsync(cancellation.Token));
+                Assert.Equal(2, connections);
+                factory.Received(2).GetHttpClient(certificate);
+            }
+            finally
+            {
+                await cancellation.CancelAsync();
+                listener.Stop();
+                try
+                {
+                    await server;
+                }
+                catch (OperationCanceledException)
+                {
+                }
+            }
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task SendAsync_BoundResponse_OuterCallerControlsBuffering(bool headersOnly)
+        {
+            // Arrange
+            using var certificate = CreateTestCertificate();
+            var provider = Substitute.For<IAuthorizationHeaderProvider2>();
+            provider.CreateAuthorizationHeaderInformationAsync(
+                Arg.Any<IEnumerable<string>>(), Arg.Any<AuthorizationHeaderProviderOptions>(),
+                Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>())
+                .Returns(new OperationResult<AuthorizationHeaderInformation, AuthorizationHeaderError>(
+                    new AuthorizationHeaderInformation { AuthorizationHeaderValue = "Custom token", BindingCertificate = certificate }));
+            using var content = new TrackingResponseContent();
+            using var transportClient = new HttpClient(new CapturingTestHandler(_ =>
+                new HttpResponseMessage(HttpStatusCode.OK) { Content = content }))
+            {
+                MaxResponseContentBufferSize = 1024 * 1024,
+            };
+            var factory = Substitute.For<IMsalMtlsHttpClientFactory>();
+            factory.GetHttpClient(certificate).Returns(transportClient);
+            using var client = new HttpClient(new MicrosoftIdentityMessageHandler(provider,
+                new MicrosoftIdentityMessageHandlerOptions { ProtocolScheme = "Custom", Scopes = { "scope" } },
+                factory, _mockLogger));
+            using var request = new HttpRequestMessage(HttpMethod.Get, "https://api.example.com/");
+
+            // Act
+            using var response = await client.SendAsync(request,
+                headersOnly ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead);
+
+            // Assert
+            Assert.Equal(headersOnly ? 0 : 1, content.SerializationCount);
+            Assert.Equal(1024 * 1024 + 1, (await response.Content.ReadAsByteArrayAsync()).Length);
+        }
+
+        [Theory]
+        [InlineData("/resource")]
+        [InlineData("//resource")]
+        public async Task SendAsync_BoundClone_PreservesExplicitRequestMetadata(string path)
+        {
+            // Arrange
+            string requestUri = $"https://api.example.com{path}?caller=query";
+            using var certificate = CreateTestCertificate();
+            var provider = Substitute.For<IAuthorizationHeaderProvider2>();
+            provider.CreateAuthorizationHeaderInformationAsync(
+                Arg.Any<IEnumerable<string>>(), Arg.Any<AuthorizationHeaderProviderOptions>(),
+                Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>())
+                .Returns(new OperationResult<AuthorizationHeaderInformation, AuthorizationHeaderError>(
+                    new AuthorizationHeaderInformation { AuthorizationHeaderValue = "Custom token", BindingCertificate = certificate }));
+            var optionKey = new HttpRequestOptionsKey<object>("custom-context");
+            var optionValue = new object();
+            using var transportClient = new HttpClient(new CapturingTestHandler(sent =>
+            {
+                Assert.Equal(requestUri, sent.RequestUri!.OriginalString);
+                Assert.Equal(HttpVersion.Version20, sent.Version);
+                Assert.Equal(HttpVersionPolicy.RequestVersionExact, sent.VersionPolicy);
+                Assert.Equal("caller.example.com", sent.Headers.Host);
+                Assert.Equal("session=caller", Assert.Single(sent.Headers.GetValues("Cookie")));
+                Assert.Equal("caller-value", Assert.Single(sent.Headers.GetValues("X-Caller")));
+                Assert.True(sent.Options.TryGetValue(optionKey, out var value));
+                Assert.Same(optionValue, value);
+                Assert.Equal("Custom token", sent.Headers.Authorization?.ToString());
+                return new HttpResponseMessage(HttpStatusCode.OK);
+            }));
+            var factory = Substitute.For<IMsalMtlsHttpClientFactory>();
+            factory.GetHttpClient(certificate).Returns(transportClient);
+            using var client = new HttpClient(new MicrosoftIdentityMessageHandler(provider,
+                new MicrosoftIdentityMessageHandlerOptions { ProtocolScheme = "Custom", Scopes = { "scope" } },
+                factory, _mockLogger));
+            using var request = new HttpRequestMessage(HttpMethod.Post, requestUri)
+            {
+                Version = HttpVersion.Version20,
+                VersionPolicy = HttpVersionPolicy.RequestVersionExact,
+                Content = new StringContent("caller-body"),
+            };
+            request.Headers.Host = "caller.example.com";
+            request.Headers.TryAddWithoutValidation("Cookie", "session=caller");
+            request.Headers.TryAddWithoutValidation("X-Caller", "caller-value");
+            request.Headers.TryAddWithoutValidation("Authorization", "Stale token");
+            request.Options.Set(optionKey, optionValue);
+
+            // Act
+            using var response = await client.SendAsync(request);
+
+            // Assert
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            factory.Received(1).GetHttpClient(certificate);
+        }
+
+        [Fact]
+        public async Task SendAsync_BoundUploadClone_CancelsBeforeTransport()
+        {
+            // Arrange
+            using var certificate = CreateTestCertificate();
+            var provider = Substitute.For<IAuthorizationHeaderProvider2>();
+            provider.CreateAuthorizationHeaderInformationAsync(
+                Arg.Any<IEnumerable<string>>(), Arg.Any<AuthorizationHeaderProviderOptions>(),
+                Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>())
+                .Returns(new OperationResult<AuthorizationHeaderInformation, AuthorizationHeaderError>(
+                    new AuthorizationHeaderInformation { AuthorizationHeaderValue = "Custom token", BindingCertificate = certificate }));
+            int sendCount = 0;
+            using var transportClient = new HttpClient(new CapturingTestHandler(_ =>
+            {
+                sendCount++;
+                return new HttpResponseMessage(HttpStatusCode.OK);
+            }));
+            var factory = Substitute.For<IMsalMtlsHttpClientFactory>();
+            factory.GetHttpClient(certificate).Returns(transportClient);
+            using var client = new HttpClient(new MicrosoftIdentityMessageHandler(provider,
+                new MicrosoftIdentityMessageHandlerOptions { ProtocolScheme = "Custom", Scopes = { "scope" } },
+                factory, _mockLogger));
+            using var content = new GatedUploadContent();
+            using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.example.com/") { Content = content };
+            using var cancellation = new CancellationTokenSource();
+
+            // Act
+            Task<HttpResponseMessage> send = client.SendAsync(request, cancellation.Token);
+            try
+            {
+                await content.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                await cancellation.CancelAsync();
+
+                // Assert
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => send.WaitAsync(TimeSpan.FromSeconds(10)));
+                Assert.Equal(0, sendCount);
+            }
+            finally
+            {
+                content.Release.TrySetResult(true);
+                try
+                {
+                    using var response = await send;
+                }
+                catch (OperationCanceledException)
+                {
+                }
+            }
+        }
+
+        [Theory]
+        [InlineData("CustomBound", true)]
+        [InlineData("MTLS_POP", true)]
+        [InlineData("Bearer", true)]
+        [InlineData("CustomCertificate", false)]
+        public async Task SendAsync_RichProvider_UsesReturnedCertificateForAnyScheme(
+            string protocolScheme,
+            bool includeHeader)
+        {
+            // Arrange
+            using var certificate = CreateTestCertificate();
+            var provider = Substitute.For<IAuthorizationHeaderProvider2, IBoundAuthorizationHeaderProvider>();
+            var information = new AuthorizationHeaderInformation
+            {
+                AuthorizationHeaderValue = includeHeader ? $"{protocolScheme} rich-token" : null,
+                BindingCertificate = certificate,
+            };
+            provider.CreateAuthorizationHeaderInformationAsync(
+                    Arg.Any<IEnumerable<string>>(), Arg.Any<AuthorizationHeaderProviderOptions>(),
+                    Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>())
+                .Returns(new OperationResult<AuthorizationHeaderInformation, AuthorizationHeaderError>(information));
+            string? capturedHeader = null;
+            using var mtlsClient = new HttpClient(new CapturingTestHandler(request =>
+            {
+                capturedHeader = request.Headers.Authorization?.ToString();
+                return new HttpResponseMessage(HttpStatusCode.OK);
+            }));
+            var mtlsFactory = Substitute.For<IMsalMtlsHttpClientFactory>();
+            mtlsFactory.GetHttpClient(certificate).Returns(mtlsClient);
+            var innerHandler = new CapturingTestHandler(_ => throw new InvalidOperationException("Unbound transport was used."));
+            var options = new MicrosoftIdentityMessageHandlerOptions
+            {
+                ProtocolScheme = protocolScheme,
+                Scopes = { "api://test/.default" },
+                RequestAppToken = true,
+            };
+            using var handler = new MicrosoftIdentityMessageHandler(provider, options, mtlsFactory, _mockLogger)
+            {
+                InnerHandler = innerHandler,
+            };
+            using var invoker = new HttpMessageInvoker(handler);
+            using var request = new HttpRequestMessage(HttpMethod.Get, "https://api.example.com/data");
+
+            // Act
+            using var response = await invoker.SendAsync(request, CancellationToken.None);
+
+            // Assert
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal(information.AuthorizationHeaderValue, capturedHeader);
+            mtlsFactory.Received(1).GetHttpClient(certificate);
+            await provider.Received(1).CreateAuthorizationHeaderInformationAsync(
+                Arg.Any<IEnumerable<string>>(),
+                Arg.Is<AuthorizationHeaderProviderOptions>(o => o.ProtocolScheme == protocolScheme && o.RequestAppToken),
+                Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>());
+            await provider.DidNotReceive().CreateAuthorizationHeaderAsync(
+                Arg.Any<IEnumerable<string>>(), Arg.Any<AuthorizationHeaderProviderOptions>(),
+                Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>());
+            await ((IBoundAuthorizationHeaderProvider)provider).DidNotReceive().CreateBoundAuthorizationHeaderAsync(
+                Arg.Any<DownstreamApiOptions>(), Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>());
+        }
+
+        [Fact]
+        public async Task SendAsync_UnboundRichResult_UsesInnerPipelineWithoutMtlsFactory()
+        {
+            // Arrange
+            var provider = Substitute.For<IAuthorizationHeaderProvider2>();
+            provider.CreateAuthorizationHeaderInformationAsync(
+                    Arg.Any<IEnumerable<string>>(), Arg.Any<AuthorizationHeaderProviderOptions>(),
+                    Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>())
+                .Returns(new OperationResult<AuthorizationHeaderInformation, AuthorizationHeaderError>(
+                    new AuthorizationHeaderInformation { AuthorizationHeaderValue = "Bearer rich-token" }));
+            string? capturedHeader = null;
+            using var handler = new MicrosoftIdentityMessageHandler(provider, new MicrosoftIdentityMessageHandlerOptions
+            {
+                Scopes = { "scope" },
+            }, _mockLogger)
+            {
+                InnerHandler = new CapturingTestHandler(request =>
+                {
+                    capturedHeader = request.Headers.Authorization?.ToString();
+                    return new HttpResponseMessage(HttpStatusCode.OK);
+                }),
+            };
+            using var invoker = new HttpMessageInvoker(handler);
+            using var request = new HttpRequestMessage(HttpMethod.Get, "https://api.example.com/data");
+
+            // Act
+            using var response = await invoker.SendAsync(request, CancellationToken.None);
+
+            // Assert
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal("Bearer rich-token", capturedHeader);
+            await provider.DidNotReceive().CreateAuthorizationHeaderAsync(
+                Arg.Any<IEnumerable<string>>(), Arg.Any<AuthorizationHeaderProviderOptions>(),
+                Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>());
+        }
+
+        [Fact]
+        public async Task SendAsync_RichFailure_PreservesDiagnosticsWithoutLegacyFallback()
+        {
+            // Arrange
+            var cause = new InvalidOperationException("acquisition failure");
+            var provider = Substitute.For<IAuthorizationHeaderProvider2>();
+            provider.CreateAuthorizationHeaderInformationAsync(
+                    Arg.Any<IEnumerable<string>>(), Arg.Any<AuthorizationHeaderProviderOptions>(),
+                    Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>())
+                .Returns(new OperationResult<AuthorizationHeaderInformation, AuthorizationHeaderError>(
+                    new AuthorizationHeaderError("custom_failure", "custom failure", cause)));
+            using var handler = new MicrosoftIdentityMessageHandler(provider, new MicrosoftIdentityMessageHandlerOptions
+            {
+                Scopes = { "scope" },
+                ProtocolScheme = "CustomBound",
+            }, _mockLogger)
+            {
+                InnerHandler = new CapturingTestHandler(_ => throw new InvalidOperationException("Transport must not be used.")),
+            };
+            using var invoker = new HttpMessageInvoker(handler);
+            using var request = new HttpRequestMessage(HttpMethod.Get, "https://api.example.com/data");
+
+            // Act
+            var exception = await Assert.ThrowsAsync<MicrosoftIdentityAuthenticationException>(
+                () => invoker.SendAsync(request, CancellationToken.None));
+
+            // Assert
+            Assert.Contains("custom failure", exception.Message, StringComparison.Ordinal);
+            Assert.Same(cause, exception.InnerException);
+            await provider.DidNotReceive().CreateAuthorizationHeaderAsync(
+                Arg.Any<IEnumerable<string>>(), Arg.Any<AuthorizationHeaderProviderOptions>(),
+                Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>());
+        }
+
+        [Fact]
+        public async Task SendAsync_EmptyRichArtifacts_DoesNotSendAnUnauthenticatedRequest()
+        {
+            // Arrange
+            var provider = Substitute.For<IAuthorizationHeaderProvider2>();
+            provider.CreateAuthorizationHeaderInformationAsync(
+                    Arg.Any<IEnumerable<string>>(), Arg.Any<AuthorizationHeaderProviderOptions>(),
+                    Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>())
+                .Returns(new OperationResult<AuthorizationHeaderInformation, AuthorizationHeaderError>(
+                    new AuthorizationHeaderInformation()));
+            using var handler = new MicrosoftIdentityMessageHandler(provider, new MicrosoftIdentityMessageHandlerOptions
+            {
+                Scopes = { "scope" },
+                ProtocolScheme = "CustomBound",
+            }, _mockLogger)
+            {
+                InnerHandler = new CapturingTestHandler(_ => throw new InvalidOperationException("Unbound transport was used.")),
+            };
+            using var invoker = new HttpMessageInvoker(handler);
+            using var request = new HttpRequestMessage(HttpMethod.Get, "https://api.example.com/data");
+
+            // Act
+            var exception = await Assert.ThrowsAsync<MicrosoftIdentityAuthenticationException>(
+                () => invoker.SendAsync(request, CancellationToken.None));
+
+            // Assert
+            Assert.Contains("neither a header nor a binding certificate", exception.Message, StringComparison.Ordinal);
+        }
+
+        [Theory]
+        [InlineData("/data")]
+        [InlineData("//resource")]
+        public async Task SendAsync_RichClaimsRetry_UsesNewHeadersBindingCertificate(string path)
+        {
+            // Arrange
+            string requestUri = $"https://api.example.com{path}?request=query";
+            using var firstCertificate = CreateTestCertificate();
+            using var secondCertificate = CreateCustomProtocolCertificate();
+            const string claims = "{\"access_token\":{\"custom\":{\"essential\":true}}}";
+            var provider = Substitute.For<IAuthorizationHeaderProvider2>();
+            var capturedClaims = new List<string?>();
+            var capturedOptions = new List<AuthorizationHeaderProviderOptions>();
+            provider.CreateAuthorizationHeaderInformationAsync(
+                    Arg.Any<IEnumerable<string>>(), Arg.Any<AuthorizationHeaderProviderOptions>(),
+                    Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>())
+                .Returns(call =>
+                {
+                    var acquisitionOptions = call.ArgAt<AuthorizationHeaderProviderOptions>(1);
+                    var outgoingRequest = acquisitionOptions.AcquireTokenOptions.GetHttpRequestMessage();
+                    Assert.NotNull(outgoingRequest);
+                    Assert.Equal("POST", acquisitionOptions.HttpMethod);
+                    Assert.Equal(requestUri, outgoingRequest.RequestUri!.OriginalString);
+                    if (path == "/data")
+                    {
+                        Assert.Equal(requestUri, acquisitionOptions.GetApiUrl());
+                    }
+                    Assert.Equal("request=query", outgoingRequest.RequestUri.Query.TrimStart('?'));
+                    Assert.Equal("prepared", Assert.Single(outgoingRequest.Headers.GetValues("X-Caller")));
+                    Assert.NotNull(outgoingRequest.Content);
+                    capturedOptions.Add(acquisitionOptions);
+                    capturedClaims.Add(acquisitionOptions.AcquireTokenOptions.Claims);
+                    var isRetry = capturedClaims.Count == 2;
+                    return new OperationResult<AuthorizationHeaderInformation, AuthorizationHeaderError>(
+                        new AuthorizationHeaderInformation
+                        {
+                            AuthorizationHeaderValue = isRetry ? "CustomBound second-token" : "CustomBound first-token",
+                            BindingCertificate = isRetry ? secondCertificate : firstCertificate,
+                        });
+                });
+            var observedHeaders = new List<string?>();
+            using var firstClient = new HttpClient(new CapturingTestHandler(request =>
+            {
+                observedHeaders.Add(request.Headers.Authorization?.ToString());
+                var response = new HttpResponseMessage(HttpStatusCode.Unauthorized);
+                response.Headers.TryAddWithoutValidation(
+                    "WWW-Authenticate",
+                    $"Bearer error=\"insufficient_claims\", claims=\"{Convert.ToBase64String(Encoding.UTF8.GetBytes(claims))}\"");
+                return response;
+            }));
+            using var secondClient = new HttpClient(new CapturingTestHandler(request =>
+            {
+                observedHeaders.Add(request.Headers.Authorization?.ToString());
+                return new HttpResponseMessage(HttpStatusCode.OK);
+            }));
+            var mtlsFactory = Substitute.For<IMsalMtlsHttpClientFactory>();
+            mtlsFactory.GetHttpClient(firstCertificate).Returns(firstClient);
+            mtlsFactory.GetHttpClient(secondCertificate).Returns(secondClient);
+            var options = new MicrosoftIdentityMessageHandlerOptions
+            {
+                Scopes = { "scope" },
+                ProtocolScheme = "CustomBound",
+                RequestAppToken = true,
+                BaseUrl = "https://unused.example.com/",
+                RelativePath = "unused",
+            };
+            options.AcquireTokenOptions.ExtraParameters = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["caller"] = "value",
+            };
+            using var handler = new MicrosoftIdentityMessageHandler(provider, options, mtlsFactory, _mockLogger)
+            {
+                InnerHandler = new CapturingTestHandler(_ => throw new InvalidOperationException("Unbound transport was used.")),
+            };
+            using var invoker = new HttpMessageInvoker(handler);
+            using var request = new HttpRequestMessage(HttpMethod.Post, requestUri)
+            {
+                Content = new StringContent("request-body"),
+            };
+            request.Headers.Add("X-Caller", "prepared");
+
+            // Act
+            using var response = await invoker.SendAsync(request, CancellationToken.None);
+
+            // Assert
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal(new string?[] { null, claims }, capturedClaims);
+            Assert.Equal(new[] { "CustomBound first-token", "CustomBound second-token" }, observedHeaders);
+            Assert.NotSame(capturedOptions[0].AcquireTokenOptions, capturedOptions[1].AcquireTokenOptions);
+            Assert.Same(request, capturedOptions[0].AcquireTokenOptions.GetHttpRequestMessage());
+            var retryRequest = capturedOptions[1].AcquireTokenOptions.GetHttpRequestMessage();
+            Assert.NotNull(retryRequest);
+            Assert.NotSame(request, retryRequest);
+            Assert.Equal(request.RequestUri, retryRequest.RequestUri);
+            Assert.Equal(requestUri, retryRequest.RequestUri!.OriginalString);
+            Assert.Null(options.AcquireTokenOptions.GetHttpRequestMessage());
+            Assert.Null(options.AcquireTokenOptions.Claims);
+            Assert.Equal("Get", options.HttpMethod, ignoreCase: true);
+            Assert.Equal("https://unused.example.com/", options.BaseUrl);
+            Assert.Equal("unused", options.RelativePath);
+            Assert.Single(options.AcquireTokenOptions.ExtraParameters);
+            Assert.Equal("value", capturedOptions[0].AcquireTokenOptions.ExtraParameters!["caller"]);
+            mtlsFactory.Received(1).GetHttpClient(firstCertificate);
+            mtlsFactory.Received(1).GetHttpClient(secondCertificate);
+        }
+
+        [Fact]
+        public async Task SendAsync_LongRunningSessionKey_DoesNotChangeHandlerDefaults()
+        {
+            // Arrange
+            string auto = AcquireTokenOptions.LongRunningWebApiSessionKeyAuto;
+            var defaults = new MicrosoftIdentityMessageHandlerOptions { Scopes = { "scope" } };
+            defaults.AcquireTokenOptions.LongRunningWebApiSessionKey = auto;
+            var alias = new MicrosoftIdentityMessageHandlerOptions { Scopes = { "scope" }, AcquireTokenOptions = defaults.AcquireTokenOptions };
+            var provider = Substitute.For<IAuthorizationHeaderProvider>();
+            var keys = new List<string?>();
+            provider.CreateAuthorizationHeaderAsync(
+                    Arg.Any<IEnumerable<string>>(), Arg.Any<AuthorizationHeaderProviderOptions>(),
+                    Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>())
+                .Returns(call =>
+                {
+                    var acquireOptions = call.ArgAt<AuthorizationHeaderProviderOptions>(1).AcquireTokenOptions;
+                    keys.Add(acquireOptions.LongRunningWebApiSessionKey);
+                    acquireOptions.LongRunningWebApiSessionKey = $"key-{keys.Count}";
+                    return "Bearer token";
+                });
+            using var handler = new MicrosoftIdentityMessageHandler(provider, defaults, _mockLogger)
+            {
+                InnerHandler = new CapturingTestHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)),
+            };
+            using var invoker = new HttpMessageInvoker(handler);
+            using var first = new HttpRequestMessage(HttpMethod.Get, "https://api.example.com/first");
+            using var second = new HttpRequestMessage(HttpMethod.Get, "https://api.example.com/second").WithAuthenticationOptions(alias);
+            using var third = new HttpRequestMessage(HttpMethod.Get, "https://api.example.com/third").WithAuthenticationOptions(defaults);
+
+            // Act
+            using var firstResponse = await invoker.SendAsync(first, CancellationToken.None);
+            using var secondResponse = await invoker.SendAsync(second, CancellationToken.None);
+            using var thirdResponse = await invoker.SendAsync(third, CancellationToken.None);
+
+            // Assert
+            Assert.Equal(new[] { auto, auto, auto }, keys);
+            Assert.Equal(auto, defaults.AcquireTokenOptions.LongRunningWebApiSessionKey);
+            Assert.Null(defaults.AcquireTokenOptions.GetHttpRequestMessage());
+        }
+
+        [Theory]
+        [InlineData("legacy")]
+        [InlineData("rich")]
+        [InlineData("legacy-bound")]
+        public async Task SendAsync_LongRunningSessionKey_PublishesForCallerReuseWithoutCopyingRequestContext(string route)
+        {
+            // Arrange
+            string auto = AcquireTokenOptions.LongRunningWebApiSessionKeyAuto;
+            const string generatedKey = "allocated-session";
+            var options = new MicrosoftIdentityMessageHandlerOptions
+            {
+                Scopes = { "scope" },
+                ProtocolScheme = route == "legacy-bound" ? "MTLS_POP" : "Bearer",
+                BaseUrl = "https://unused.example.com/",
+            };
+            options.AcquireTokenOptions.LongRunningWebApiSessionKey = auto;
+            options.AcquireTokenOptions.ExtraParameters = new Dictionary<string, object> { ["caller"] = "value" };
+            var keys = new List<string?>();
+            var outgoingRequests = new List<HttpRequestMessage?>();
+            string Acquire(AuthorizationHeaderProviderOptions acquisitionOptions)
+            {
+                var acquireOptions = acquisitionOptions.AcquireTokenOptions;
+                keys.Add(acquireOptions.LongRunningWebApiSessionKey);
+                outgoingRequests.Add(acquireOptions.GetHttpRequestMessage());
+                acquireOptions.ExtraParameters!["isolated"] = true;
+                acquireOptions.Claims = "provider-claims";
+                acquireOptions.ForceRefresh = true;
+                if (acquireOptions.LongRunningWebApiSessionKey == auto)
+                {
+                    acquireOptions.LongRunningWebApiSessionKey = generatedKey;
+                }
+
+                return "Bearer token";
+            }
+
+            OperationResult<AuthorizationHeaderInformation, AuthorizationHeaderError> AcquireInformation(AuthorizationHeaderProviderOptions acquisitionOptions)
+                => new(new AuthorizationHeaderInformation { AuthorizationHeaderValue = Acquire(acquisitionOptions) });
+
+            IAuthorizationHeaderProvider provider;
+            if (route == "rich")
+            {
+                var richProvider = Substitute.For<IAuthorizationHeaderProvider2>();
+                richProvider.CreateAuthorizationHeaderInformationAsync(
+                        Arg.Any<IEnumerable<string>>(), Arg.Any<AuthorizationHeaderProviderOptions>(),
+                        Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>())
+                    .Returns(call => AcquireInformation(call.ArgAt<AuthorizationHeaderProviderOptions>(1)));
+                provider = richProvider;
+            }
+            else if (route == "legacy-bound")
+            {
+                provider = Substitute.For<IAuthorizationHeaderProvider, IBoundAuthorizationHeaderProvider>();
+                ((IBoundAuthorizationHeaderProvider)provider).CreateBoundAuthorizationHeaderAsync(
+                        Arg.Any<DownstreamApiOptions>(), Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>())
+                    .Returns(call => AcquireInformation(call.ArgAt<DownstreamApiOptions>(0)));
+            }
+            else
+            {
+                provider = Substitute.For<IAuthorizationHeaderProvider>();
+                provider.CreateAuthorizationHeaderAsync(
+                        Arg.Any<IEnumerable<string>>(), Arg.Any<AuthorizationHeaderProviderOptions>(),
+                        Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>())
+                    .Returns(call => Acquire(call.ArgAt<AuthorizationHeaderProviderOptions>(1)));
+            }
+
+            using var handler = new MicrosoftIdentityMessageHandler(provider, logger: _mockLogger)
+            {
+                InnerHandler = new CapturingTestHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)),
+            };
+            using var invoker = new HttpMessageInvoker(handler);
+            using var first = new HttpRequestMessage(HttpMethod.Post, "https://api.example.com//first?query=value").WithAuthenticationOptions(options);
+            using var second = new HttpRequestMessage(HttpMethod.Get, "https://api.example.com/second").WithAuthenticationOptions(options);
+
+            // Act
+            using var firstResponse = await invoker.SendAsync(first, CancellationToken.None);
+            using var secondResponse = await invoker.SendAsync(second, CancellationToken.None);
+
+            // Assert
+            Assert.Equal(new[] { auto, generatedKey }, keys);
+            Assert.Collection(outgoingRequests, request => Assert.Same(first, request), request => Assert.Same(second, request));
+            Assert.Equal(generatedKey, options.AcquireTokenOptions.LongRunningWebApiSessionKey);
+            Assert.Null(options.AcquireTokenOptions.GetHttpRequestMessage());
+            Assert.Null(options.AcquireTokenOptions.Claims);
+            Assert.False(options.AcquireTokenOptions.ForceRefresh);
+            Assert.Single(options.AcquireTokenOptions.ExtraParameters);
+            Assert.Equal("https://unused.example.com/", options.BaseUrl);
+        }
+
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        public async Task SendAsync_LongRunningSessionKey_SharesAllocatedKeyOnlyWithinClaimsRetry(bool callerOwned, bool retryOnly)
+        {
+            // Arrange
+            string auto = AcquireTokenOptions.LongRunningWebApiSessionKeyAuto;
+            const string generatedKey = "allocated-session";
+            const string claims = "{\"access_token\":{}}";
+            var options = new MicrosoftIdentityMessageHandlerOptions { Scopes = { "scope" } };
+            options.AcquireTokenOptions.LongRunningWebApiSessionKey = auto;
+            var provider = Substitute.For<IAuthorizationHeaderProvider2>();
+            var keys = new List<string?>();
+            var requests = new List<HttpRequestMessage?>();
+            var requestedClaims = new List<string?>();
+            provider.CreateAuthorizationHeaderInformationAsync(
+                    Arg.Any<IEnumerable<string>>(), Arg.Any<AuthorizationHeaderProviderOptions>(),
+                    Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>())
+                .Returns(call =>
+                {
+                    var acquireOptions = call.ArgAt<AuthorizationHeaderProviderOptions>(1).AcquireTokenOptions;
+                    keys.Add(acquireOptions.LongRunningWebApiSessionKey);
+                    requests.Add(acquireOptions.GetHttpRequestMessage());
+                    requestedClaims.Add(acquireOptions.Claims);
+                    if (acquireOptions.LongRunningWebApiSessionKey == auto && (!retryOnly || keys.Count == 2))
+                    {
+                        acquireOptions.LongRunningWebApiSessionKey = generatedKey;
+                    }
+
+                    return new OperationResult<AuthorizationHeaderInformation, AuthorizationHeaderError>(
+                        new AuthorizationHeaderInformation { AuthorizationHeaderValue = "Bearer token" });
+                });
+            using var handler = new MicrosoftIdentityMessageHandler(provider, callerOwned ? null : options, _mockLogger)
+            {
+                InnerHandler = new CapturingTestHandler(_ =>
+                {
+                    if (keys.Count == 1)
+                    {
+                        var challenge = new HttpResponseMessage(HttpStatusCode.Unauthorized);
+                        challenge.Headers.TryAddWithoutValidation(
+                            "WWW-Authenticate", "Bearer error=\"insufficient_claims\", claims=\"eyJhY2Nlc3NfdG9rZW4iOnt9fQ==\"");
+                        return challenge;
+                    }
+
+                    return new HttpResponseMessage(HttpStatusCode.OK);
+                }),
+            };
+            using var invoker = new HttpMessageInvoker(handler);
+            using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.example.com/data");
+            if (callerOwned)
+            {
+                request.WithAuthenticationOptions(options);
+            }
+
+            // Act
+            using var response = await invoker.SendAsync(request, CancellationToken.None);
+
+            // Assert
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal(new[] { auto, retryOnly ? auto : generatedKey }, keys);
+            Assert.Equal(new[] { null, claims }, requestedClaims);
+            Assert.Same(request, requests[0]);
+            Assert.NotSame(request, requests[1]);
+            Assert.Equal(request.RequestUri, requests[1]?.RequestUri);
+            Assert.Equal(callerOwned ? generatedKey : auto, options.AcquireTokenOptions.LongRunningWebApiSessionKey);
+            Assert.Null(options.AcquireTokenOptions.GetHttpRequestMessage());
+            Assert.Null(options.AcquireTokenOptions.Claims);
+            Assert.False(options.AcquireTokenOptions.ForceRefresh);
+        }
+
+        [Theory]
+        [InlineData("rejected")]
+        [InlineData("empty")]
+        [InlineData("throwing")]
+        [InlineData("send-failure")]
+        public async Task SendAsync_LongRunningSessionKey_PublishesOnlyAfterSuccessfulAcquisition(string outcome)
+        {
+            // Arrange
+            string auto = AcquireTokenOptions.LongRunningWebApiSessionKeyAuto;
+            const string generatedKey = "allocated-session";
+            var options = new MicrosoftIdentityMessageHandlerOptions { Scopes = { "scope" } };
+            options.AcquireTokenOptions.LongRunningWebApiSessionKey = auto;
+            var provider = Substitute.For<IAuthorizationHeaderProvider2>();
+            provider.CreateAuthorizationHeaderInformationAsync(
+                    Arg.Any<IEnumerable<string>>(), Arg.Any<AuthorizationHeaderProviderOptions>(),
+                    Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>())
+                .Returns(call =>
+                {
+                    call.ArgAt<AuthorizationHeaderProviderOptions>(1).AcquireTokenOptions.LongRunningWebApiSessionKey = generatedKey;
+                    return outcome switch
+                    {
+                        "rejected" => new OperationResult<AuthorizationHeaderInformation, AuthorizationHeaderError>(
+                            new AuthorizationHeaderError("rejected", "Provider rejected acquisition")),
+                        "empty" => new OperationResult<AuthorizationHeaderInformation, AuthorizationHeaderError>(new AuthorizationHeaderInformation()),
+                        "throwing" => throw new InvalidOperationException("Provider threw during acquisition"),
+                        _ => new OperationResult<AuthorizationHeaderInformation, AuthorizationHeaderError>(
+                            new AuthorizationHeaderInformation { AuthorizationHeaderValue = "Bearer token" }),
+                    };
+                });
+            using var handler = new MicrosoftIdentityMessageHandler(provider, logger: _mockLogger)
+            {
+                InnerHandler = new CapturingTestHandler(_ =>
+                {
+                    Assert.Equal(generatedKey, options.AcquireTokenOptions.LongRunningWebApiSessionKey);
+                    throw new HttpRequestException("Transport failed");
+                }),
+            };
+            using var invoker = new HttpMessageInvoker(handler);
+            using var request = new HttpRequestMessage(HttpMethod.Get, "https://api.example.com/data").WithAuthenticationOptions(options);
+
+            // Act and Assert
+            if (outcome == "send-failure")
+            {
+                await Assert.ThrowsAsync<HttpRequestException>(() => invoker.SendAsync(request, CancellationToken.None));
+                Assert.Equal(generatedKey, options.AcquireTokenOptions.LongRunningWebApiSessionKey);
+            }
+            else
+            {
+                await Assert.ThrowsAsync<MicrosoftIdentityAuthenticationException>(() => invoker.SendAsync(request, CancellationToken.None));
+                Assert.Equal(auto, options.AcquireTokenOptions.LongRunningWebApiSessionKey);
+            }
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task SendAsync_LongRunningSessionKey_LegacyBoundEmptyArtifactsDoNotPublishOrCarryKey(bool callerOwned)
+        {
+            // Arrange
+            string auto = AcquireTokenOptions.LongRunningWebApiSessionKeyAuto;
+            var options = new MicrosoftIdentityMessageHandlerOptions { Scopes = { "scope" }, ProtocolScheme = "MTLS_POP" };
+            options.AcquireTokenOptions.LongRunningWebApiSessionKey = auto;
+            var provider = Substitute.For<IAuthorizationHeaderProvider, IBoundAuthorizationHeaderProvider>();
+            var acquisitionKeys = new List<string?>();
+            var transportKeys = new List<string?>();
+            var transportHeaders = new List<string?>();
+            ((IBoundAuthorizationHeaderProvider)provider).CreateBoundAuthorizationHeaderAsync(
+                    Arg.Any<DownstreamApiOptions>(), Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>())
+                .Returns(call =>
+                {
+                    var acquireOptions = call.ArgAt<DownstreamApiOptions>(0).AcquireTokenOptions;
+                    acquisitionKeys.Add(acquireOptions.LongRunningWebApiSessionKey);
+                    var information = new AuthorizationHeaderInformation();
+                    if (acquisitionKeys.Count == 1)
+                    {
+                        acquireOptions.LongRunningWebApiSessionKey = "unused-session";
+                    }
+                    else
+                    {
+                        information.AuthorizationHeaderValue = "Bearer retry-token";
+                    }
+
+                    return new OperationResult<AuthorizationHeaderInformation, AuthorizationHeaderError>(information);
+                });
+            using var handler = new MicrosoftIdentityMessageHandler(provider, callerOwned ? null : options, _mockLogger)
+            {
+                InnerHandler = new CapturingTestHandler(sent =>
+                {
+                    transportKeys.Add(options.AcquireTokenOptions.LongRunningWebApiSessionKey);
+                    transportHeaders.Add(sent.Headers.Authorization?.ToString());
+                    if (transportKeys.Count == 1)
+                    {
+                        var challenge = new HttpResponseMessage(HttpStatusCode.Unauthorized);
+                        challenge.Headers.TryAddWithoutValidation(
+                            "WWW-Authenticate", "Bearer error=\"insufficient_claims\", claims=\"eyJhY2Nlc3NfdG9rZW4iOnt9fQ==\"");
+                        return challenge;
+                    }
+
+                    return new HttpResponseMessage(HttpStatusCode.OK);
+                }),
+            };
+            using var invoker = new HttpMessageInvoker(handler);
+            using var request = new HttpRequestMessage(HttpMethod.Get, "https://api.example.com/data");
+            if (callerOwned)
+            {
+                request.WithAuthenticationOptions(options);
+            }
+
+            // Act
+            using var response = await invoker.SendAsync(request, CancellationToken.None);
+
+            // Assert
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal(new[] { null, "Bearer retry-token" }, transportHeaders);
+            Assert.Equal(new[] { auto, auto }, transportKeys);
+            Assert.Equal(new[] { auto, auto }, acquisitionKeys);
+            Assert.Equal(auto, options.AcquireTokenOptions.LongRunningWebApiSessionKey);
+        }
+
+        [Theory]
+        [InlineData(null, "provider-replacement")]
+        [InlineData("explicit-key", "provider-replacement")]
+        [InlineData("auto", null)]
+        [InlineData("auto", "")]
+        [InlineData("auto", " ")]
+        [InlineData("auto", "auto")]
+        public async Task SendAsync_LongRunningSessionKey_PublishesOnlyConcreteAutoReplacement(string? initialKey, string? replacementKey)
+        {
+            // Arrange
+            string auto = AcquireTokenOptions.LongRunningWebApiSessionKeyAuto;
+            initialKey = initialKey == "auto" ? auto : initialKey;
+            replacementKey = replacementKey == "auto" ? auto : replacementKey;
+            var options = new MicrosoftIdentityMessageHandlerOptions { Scopes = { "scope" } };
+            options.AcquireTokenOptions.LongRunningWebApiSessionKey = initialKey;
+            var provider = Substitute.For<IAuthorizationHeaderProvider>();
+            provider.CreateAuthorizationHeaderAsync(
+                    Arg.Any<IEnumerable<string>>(), Arg.Any<AuthorizationHeaderProviderOptions>(),
+                    Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>())
+                .Returns(call =>
+                {
+                    call.ArgAt<AuthorizationHeaderProviderOptions>(1).AcquireTokenOptions.LongRunningWebApiSessionKey = replacementKey;
+                    return "Bearer token";
+                });
+            using var handler = new MicrosoftIdentityMessageHandler(provider, logger: _mockLogger)
+            {
+                InnerHandler = new CapturingTestHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)),
+            };
+            using var invoker = new HttpMessageInvoker(handler);
+            using var request = new HttpRequestMessage(HttpMethod.Get, "https://api.example.com/data").WithAuthenticationOptions(options);
+
+            // Act
+            using var response = await invoker.SendAsync(request, CancellationToken.None);
+
+            // Assert
+            Assert.Equal(initialKey, options.AcquireTokenOptions.LongRunningWebApiSessionKey);
         }
 
         [Fact]
@@ -590,7 +1437,8 @@ namespace Microsoft.Identity.Web.Test
             Assert.Contains("api://test/read", (IEnumerable<string>)capturedOptions.Scopes!);
             Assert.Contains("api://test/write", (IEnumerable<string>)capturedOptions.Scopes!);
             Assert.Equal("https://api.example.com", capturedOptions.BaseUrl);
-            Assert.Equal("api/data", capturedOptions.RelativePath);
+            Assert.Equal("data", capturedOptions.RelativePath);
+            Assert.Equal(request.RequestUri!.ToString(), capturedOptions.GetApiUrl());
         }
 
         [Fact]
@@ -761,7 +1609,7 @@ namespace Microsoft.Identity.Web.Test
         public async Task SendAsync_MtlsOnly_PersistentUnauthorizedWithClaims_DoesNotComposeRetries()
         {
             // Arrange
-            var mockHeaderProvider = Substitute.For<IAuthorizationHeaderProvider>();
+            var mockHeaderProvider = Substitute.For<IAuthorizationHeaderProvider2>();
             var mockCredentialsProvider = Substitute.For<ICredentialsProvider>();
 
             using var cert = CreateTestCertificate();
@@ -820,6 +1668,9 @@ namespace Microsoft.Identity.Web.Test
             await mockCredentialsProvider.Received(2).GetCredentialAsync(
                 Arg.Any<CredentialSourceLoaderParameters?>(),
                 Arg.Any<CancellationToken>());
+            await mockHeaderProvider.DidNotReceive().CreateAuthorizationHeaderInformationAsync(
+                Arg.Any<IEnumerable<string>>(), Arg.Any<AuthorizationHeaderProviderOptions>(),
+                Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>());
         }
 
         [Theory]
@@ -998,6 +1849,45 @@ namespace Microsoft.Identity.Web.Test
                 Arg.Any<CredentialSourceLoaderParameters?>(), Arg.Any<CancellationToken>());
         }
 
+        private sealed class TrackingResponseContent : HttpContent
+        {
+            public int SerializationCount { get; private set; }
+
+            protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+            {
+                SerializationCount++;
+                byte[] bytes = new byte[1024 * 1024 + 1];
+                await stream.WriteAsync(bytes, 0, bytes.Length);
+            }
+
+            protected override bool TryComputeLength(out long length)
+            {
+                length = 0;
+                return false;
+            }
+        }
+
+        private sealed class GatedUploadContent : HttpContent
+        {
+            public TaskCompletionSource<bool> Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            public TaskCompletionSource<bool> Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+                => SerializeToStreamAsync(stream, context, CancellationToken.None);
+
+            protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context, CancellationToken cancellationToken)
+            {
+                Started.TrySetResult(true);
+                await Release.Task.WaitAsync(cancellationToken);
+            }
+
+            protected override bool TryComputeLength(out long length)
+            {
+                length = 0;
+                return false;
+            }
+        }
+
         private sealed class CapturingTestHandler : HttpMessageHandler
         {
             private readonly Func<HttpRequestMessage, HttpResponseMessage> _responder;
@@ -1011,6 +1901,14 @@ namespace Microsoft.Identity.Web.Test
             {
                 return Task.FromResult(_responder(request));
             }
+        }
+
+        private static X509Certificate2 CreateCustomProtocolCertificate()
+        {
+            using var key = RSA.Create(2048);
+            var request = new CertificateRequest(
+                "CN=CustomProtocolRotation", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            return request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddHours(1));
         }
 
         private static X509Certificate2 CreateTestCertificate()
