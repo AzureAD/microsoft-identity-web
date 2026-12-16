@@ -1,12 +1,14 @@
 3.16.1
 =======
 ## Bug fixes
-- Align OWIN home-account identifier handling with code-only and hybrid sign-in event ordering, applying redeemed identifiers to the current ticket or handing them off through request-local state. See [#4137](https://github.com/AzureAD/microsoft-identity-web/pull/4137).
-- Preserve the default Web API scope/role-presence check when JWT bearer events are resolved through dependency injection. Consumer callbacks and explicit ACL-based authorization remain supported. See [#4175](https://github.com/AzureAD/microsoft-identity-web/pull/4175).
+- OWIN: take home-account identifiers from the current sign-in request instead of session state. See [#4137](https://github.com/AzureAD/microsoft-identity-web/pull/4137).
+- Web APIs: apply the default scope/role check when JWT bearer events are registered through dependency injection (`JwtBearerOptions.EventsType`). Tokens with neither scopes nor roles are now rejected unless `AllowWebApiToBeAuthorizedByACL` is set. See [#4175](https://github.com/AzureAD/microsoft-identity-web/pull/4175).
 
 ### Dependencies updates
-- Update .NET 8 `System.Security.Cryptography.Pkcs` from 8.0.1 to 8.0.2 and `System.Security.Cryptography.Xml` from 8.0.4 to 8.0.5.
-- Update .NET 9 `System.Security.Cryptography.Pkcs` and `System.Security.Cryptography.Xml` from 9.0.18 to 9.0.21, and `System.Formats.Asn1` from 9.0.0 to 9.0.21. See [#4098](https://github.com/AzureAD/microsoft-identity-web/pull/4098).
+- Update MSAL.NET from 4.83.1 to 4.90.1. MSAL now honors a request-level `consumers` tenant in confidential clients instead of falling back to the configured tenant. See [#4191](https://github.com/AzureAD/microsoft-identity-web/pull/4191).
+- Update Microsoft.IdentityModel from 8.14.0 to 8.25.0, including the OWIN WS-Federation dependencies (previously 5.5.0). See [#4191](https://github.com/AzureAD/microsoft-identity-web/pull/4191).
+- Update `System.Formats.Asn1` to 10.0.2 (9.0.21 on .NET 9) and set a `System.Text.Encodings.Web` floor of 6.0.0. See [#4191](https://github.com/AzureAD/microsoft-identity-web/pull/4191).
+- Update .NET 8 `System.Security.Cryptography.Pkcs` to 8.0.2 and `System.Security.Cryptography.Xml` to 8.0.5; .NET 9 Pkcs and Xml to 9.0.21. See [#4098](https://github.com/AzureAD/microsoft-identity-web/pull/4098).
 
 3.16.0
 =======
