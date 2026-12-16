@@ -179,7 +179,15 @@ namespace Microsoft.Identity.Web
 
         public SecurityToken? GetTokenUsedToCallWebAPI()
         {
-            return CurrentHttpContext?.GetTokenUsedToCallWebAPI();
+            HttpContext? httpContext = CurrentHttpContext;
+            if (httpContext is null)
+            {
+                return null;
+            }
+
+            // AddMicrosoftIdentityWebApi stores the validated token in the request. Other authentication
+            // handlers only attach it to the identity they create.
+            return httpContext.GetTokenUsedToCallWebAPI() ?? httpContext.GetValidatedBearerToken();
         }
 
         public ClaimsPrincipal? GetUserFromRequest()

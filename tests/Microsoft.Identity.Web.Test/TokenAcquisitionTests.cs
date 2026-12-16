@@ -766,6 +766,48 @@ namespace Microsoft.Identity.Web.Test
             test.Http.Dispose();
         }
 
+        [Fact]
+        public async Task WebApiObo_TokenValidatedByAnotherAuthenticationHandler_UsesBearerTokenAsAssertion()
+        {
+            // Arrange
+            var factory = InitTokenAcquirerFactory();
+            var httpContextAccessor = new Microsoft.AspNetCore.Http.HttpContextAccessor();
+            factory.Services.AddSingleton<ITokenAcquisitionHost>(provider => new TokenAcquisitionAspnetCoreHost(
+                httpContextAccessor,
+                provider.GetRequiredService<IMergedOptionsStore>(),
+                provider));
+            IServiceProvider services = factory.Build();
+            var http = (MockHttpClientFactory)services.GetRequiredService<IMsalHttpClientFactory>();
+            const string scope = "https://graph.microsoft.com/.default";
+
+            // An authentication handler other than AddMicrosoftIdentityWebApi validated the bearer token. It attached the
+            // token to the identity it created, but stored it neither in HttpContext.Items nor in BootstrapContext.
+            string incomingToken = new Microsoft.IdentityModel.JsonWebTokens.JsonWebTokenHandler().CreateToken(
+                $"{{\"oid\":\"{TestConstants.Uid}\",\"tid\":\"10c419d4-4a50-45b2-aa4e-919fb84df24f\",\"scp\":\"access_as_user\"}}");
+            var httpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+            httpContext.Request.Scheme = "https";
+            httpContext.Request.Host = new Microsoft.AspNetCore.Http.HostString("webapi.example");
+            httpContext.Request.Headers.Authorization = "Bearer " + incomingToken;
+            httpContext.User = new ClaimsPrincipal(new ValidatedTokenIdentity(
+                new Microsoft.IdentityModel.JsonWebTokens.JsonWebToken(incomingToken)));
+            httpContextAccessor.HttpContext = httpContext;
+            var obo = MockHttpCreator.CreateLrOboTokenHandler(scope, "obo-token");
+            obo.ExpectedPostData = new Dictionary<string, string>
+            {
+                ["requested_token_use"] = "on_behalf_of",
+                ["assertion"] = incomingToken,
+            };
+            http.AddMockHandler(obo);
+
+            // Act
+            var result = await services.GetRequiredService<ITokenAcquisition>().GetAuthenticationResultForUserAsync(new[] { scope });
+
+            // Assert
+            Assert.Equal("obo-token", result.AccessToken);
+            Assert.Equal(TokenSource.IdentityProvider, result.AuthenticationResultMetadata.TokenSource);
+            http.Dispose();
+        }
+
         [Theory]
         [InlineData(false, false, false)]
         [InlineData(true, false, false)]
