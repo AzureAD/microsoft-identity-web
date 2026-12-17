@@ -54,6 +54,8 @@ Microsoft.Identity.Web.RequireScopeOptions.RequireScopeOptions() -> void
 Microsoft.Identity.Web.RequireScopeOrAppPermissionOptions
 Microsoft.Identity.Web.RequireScopeOrAppPermissionOptions.PostConfigure(string? name, Microsoft.AspNetCore.Authorization.AuthorizationOptions! options) -> void
 Microsoft.Identity.Web.RequireScopeOrAppPermissionOptions.RequireScopeOrAppPermissionOptions() -> void
+Microsoft.Identity.Web.Resource.MicrosoftIdentityJwtBearerHandler
+Microsoft.Identity.Web.Resource.MicrosoftIdentityJwtBearerHandler.MicrosoftIdentityJwtBearerHandler(Microsoft.Extensions.Options.IOptionsMonitor<Microsoft.AspNetCore.Authentication.JwtBearer.JwtBearerOptions!>! options, Microsoft.Extensions.Logging.ILoggerFactory! logger, System.Text.Encodings.Web.UrlEncoder! encoder, Microsoft.AspNetCore.Authentication.ISystemClock! clock, Microsoft.Identity.Web.IMergedOptionsStore! mergedOptions) -> void
 Microsoft.Identity.Web.Resource.RegisterValidAudience
 Microsoft.Identity.Web.Resource.RegisterValidAudience.RegisterAudienceValidation(Microsoft.IdentityModel.Tokens.TokenValidationParameters! validationParameters, Microsoft.Identity.Web.MicrosoftIdentityOptions! microsoftIdentityOptions) -> void
 Microsoft.Identity.Web.Resource.RegisterValidAudience.RegisterValidAudience() -> void
