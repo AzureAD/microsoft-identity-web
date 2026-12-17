@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
@@ -755,6 +756,12 @@ namespace Microsoft.Identity.Web
                     throw new InvalidOperationException("Authentication using mTLS requires a MtlsHttpClientFactory object to be registered, but no such service was found. See aka.ms/idweb/mtls for details.");
                 }
 
+#if NET5_0_OR_GREATER
+                string thumbprint = artifacts.BindingCertificate.GetCertHashString(HashAlgorithmName.SHA256);
+#else
+                using var sha256 = SHA256.Create();
+                string thumbprint = BitConverter.ToString(sha256.ComputeHash(artifacts.BindingCertificate.RawData)).Replace("-", string.Empty);
+#endif
                 var mtlsClient = _mtlsHttpClientFactory.GetHttpClient(artifacts.BindingCertificate);
                 using var mtlsRequest = await CloneHttpRequestMessageAsync(request, cancellationToken).ConfigureAwait(false);
 
@@ -765,7 +772,9 @@ namespace Microsoft.Identity.Web
                     mtlsRequest.Headers.TryAddWithoutValidation("Authorization", request.Headers.GetValues("Authorization"));
                 }
 
-                return await mtlsClient.SendAsync(mtlsRequest, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+                var response = await mtlsClient.SendAsync(mtlsRequest, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+                HttpResponseMessageAuthenticationExtensions.SetAuthenticationInfo(response, new HttpResponseAuthenticationInfo(thumbprint));
+                return response;
             }
 
             // Send the request through the normal handler pipeline.

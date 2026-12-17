@@ -125,6 +125,22 @@ response.EnsureSuccessStatusCode();
 
 If you supply your own `IMsalHttpClientFactory`, implement `IMsalMtlsHttpClientFactory` so `IDownstreamApi` uses the matching certificate. The default certificate-aware client buffers responses up to 1 MiB; for larger responses, set `MaxResponseContentBufferSize` on the client returned by your certificate-aware factory.
 
+### Inspect the certificate for a message-handler response
+
+When using `MicrosoftIdentityMessageHandler`, call `GetAuthenticationInfo()` on a response to retrieve its authentication metadata. The returned `HttpResponseAuthenticationInfo` class exposes the client certificate thumbprint and can accommodate additional metadata in the future:
+
+```csharp
+using Microsoft.Identity.Web;
+
+using var response = await httpClient.GetAsync("https://api.contoso.com/data");
+HttpResponseAuthenticationInfo? authenticationInfo = response.GetAuthenticationInfo();
+string? thumbprint = authenticationInfo?.MtlsCertificateThumbprint256;
+```
+
+The `MtlsCertificateThumbprint256` property contains the SHA-256 hash of the DER-encoded certificate, formatted as 64 uppercase hexadecimal characters without separators. This is the same hash as the `x5t#S256` token-binding value, but encoded as hexadecimal rather than base64url. It supports certificate-only mTLS, mTLS PoP, and custom protocols that return a binding certificate. Metadata is available for unsuccessful HTTP responses too; after an authentication retry, the returned response identifies the final attempt's certificate. Each response keeps its own metadata instance, including across concurrent requests and certificate rotation.
+
+The thumbprint is local metadata, not an HTTP header, and remains available independently of the request and certificate lifetimes. It identifies the certificate supplied to the mTLS HTTP client factory, not proof that the server requested or accepted it during TLS negotiation. Responses without metadata from this handler, including ordinary bearer-token responses, return `null`.
+
 ### API Server Configuration
 
 The downstream API must validate both the token and the certificate binding. Here's a complete example:
