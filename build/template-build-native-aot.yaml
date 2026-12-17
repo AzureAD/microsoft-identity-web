@@ -1,4 +1,5 @@
-# Initial Native AOT scaffold: build/publish only, no tests, signing or distribution.
+# Build/publish Native AOT, then run its tests.
+# No signing or distribution.
 # Include this steps template once per RID on a matching OS/architecture runner.
 # The caller installs .NET SDK 10 and the target Native AOT toolchain, and authenticates
 # the repository's configured package feed before invoking the template.
@@ -30,3 +31,12 @@ steps:
     & dotnet publish $project -c Release -f net10.0 -r $rid -p:TargetFrameworks=net10.0 -o $output
     if ($LASTEXITCODE -ne 0) { throw 'Native AOT publish failed.' }
   displayName: 'Build/publish Native AOT (${{ parameters.RuntimeIdentifier }})'
+
+- task: DotNetCoreCLI@2
+  displayName: 'Run Native AOT managed tests (${{ parameters.RuntimeIdentifier }})'
+  inputs:
+    command: 'test'
+    projects: '${{ parameters.SourceRoot }}/tests/Microsoft.Identity.Web.NativeAOT.Tests/Microsoft.Identity.Web.NativeAOT.Tests.csproj'
+    arguments: '--configuration Release --framework net10.0 --runtime ${{ parameters.RuntimeIdentifier }} -p:TargetFrameworks=net10.0'
+    publishTestResults: true
+    testRunTitle: 'Native AOT managed tests (${{ parameters.RuntimeIdentifier }})'

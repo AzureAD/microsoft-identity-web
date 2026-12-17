@@ -8,7 +8,7 @@ namespace Microsoft.Identity.Web.Sidecar;
 
 /// <summary>
 /// Restricts the sidecar to its co-located application. Outside Development a
-/// request must originate from the loopback interface (otherwise
+/// request must originate from <c>127.0.0.1</c> or <c>::1</c> (otherwise
 /// <c>403 Forbidden</c>) and carry a local host name in its <c>Host</c> header
 /// (otherwise <c>400 Bad Request</c>). The health endpoint is exempt from both
 /// checks so liveness/readiness probes, which target the pod's routable
@@ -89,14 +89,15 @@ public static class LocalCallerRestriction
             return true;
         }
 
-        if (IPAddress.IsLoopback(remoteIpAddress))
+        // A loopback connection can be surfaced in its IPv4-mapped IPv6 form
+        // (for example, ::ffff:127.0.0.1); normalize before checking.
+        if (remoteIpAddress.IsIPv4MappedToIPv6)
         {
-            return true;
+            remoteIpAddress = remoteIpAddress.MapToIPv4();
         }
 
-        // A loopback connection can be surfaced in its IPv4-mapped IPv6 form
-        // (for example, ::ffff:127.0.0.1); normalize before re-checking.
-        return remoteIpAddress.IsIPv4MappedToIPv6 &&
-               IPAddress.IsLoopback(remoteIpAddress.MapToIPv4());
+        // Accept only the canonical loopback addresses.
+        return remoteIpAddress.Equals(IPAddress.Loopback) ||
+               remoteIpAddress.Equals(IPAddress.IPv6Loopback);
     }
 }

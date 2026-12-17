@@ -22,7 +22,7 @@ public unsafe struct NativeDownstreamApiInput
     public byte* ContentType;
 
     /// <summary>
-    /// Optional borrowed zero-terminated UTF-8 request body, limited to 1 MiB; NULL omits the body.
+    /// Optional borrowed zero-terminated UTF-8 request body; NULL omits the body.
     /// </summary>
     public byte* InputBody;
 

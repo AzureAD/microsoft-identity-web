@@ -3,6 +3,7 @@
 
 using System;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 
 namespace Microsoft.Identity.Web.NativeAOT;
 
@@ -15,7 +16,6 @@ namespace Microsoft.Identity.Web.NativeAOT;
 /// </remarks>
 public static unsafe partial class Entrypoint
 {
-    // Inputs are deliberately not read until acquisition is implemented.
     /// <summary>
     /// Entry point for authorization header acquisition with a host-supplied user context.
     /// </summary>
@@ -27,7 +27,7 @@ public static unsafe partial class Entrypoint
     public static NativeDownstreamAuthorizationHeaderResult* IdWebGetAuthorizationHeader(
         NativeValidationResult* validationResult, NativeDownstreamAuthorizationHeaderInput* downstreamApiInput, byte* downstreamApiName)
     {
-        return AllocateHeaderResult();
+        return GetAuthorizationHeader(validationResult, downstreamApiInput, downstreamApiName);
     }
 
     /// <summary>
@@ -40,7 +40,7 @@ public static unsafe partial class Entrypoint
     public static NativeDownstreamAuthorizationHeaderResult* IdWebGetAuthorizationHeaderUnauthenticated(
         NativeDownstreamAuthorizationHeaderInput* downstreamApiInput, byte* downstreamApiName)
     {
-        return AllocateHeaderResult();
+        return GetAuthorizationHeader(context: null, downstreamApiInput, downstreamApiName);
     }
 
     /// <summary>
@@ -54,7 +54,7 @@ public static unsafe partial class Entrypoint
     public static NativeDownstreamApiResult* IdWebCallDownstreamApi(
         NativeValidationResult* validationResult, NativeDownstreamApiInput* downstreamApiInput, byte* downstreamApiName)
     {
-        return AllocateDownstreamResult();
+        return CallDownstreamApi(validationResult, downstreamApiInput, downstreamApiName);
     }
 
     /// <summary>
@@ -67,7 +67,7 @@ public static unsafe partial class Entrypoint
     public static NativeDownstreamApiResult* IdWebCallDownstreamApiUnauthenticated(
         NativeDownstreamApiInput* downstreamApiInput, byte* downstreamApiName)
     {
-        return AllocateDownstreamResult();
+        return CallDownstreamApi(context: null, downstreamApiInput, downstreamApiName);
     }
 
     /// <summary>
@@ -83,7 +83,7 @@ public static unsafe partial class Entrypoint
         NativeValidationResult* validationResult, NativeDownstreamAuthorizationHeaderInput* downstreamApiInput, byte* downstreamApiName,
         delegate* unmanaged<NativeDownstreamAuthorizationHeaderResult*, void*, void> callback, void* callerContext)
     {
-        Complete(callback, AllocateHeaderResult(), callerContext);
+        SubmitGetAuthorizationHeader(validationResult, downstreamApiInput, downstreamApiName, callback, callerContext);
     }
 
     /// <summary>
@@ -98,7 +98,7 @@ public static unsafe partial class Entrypoint
         NativeDownstreamAuthorizationHeaderInput* downstreamApiInput, byte* downstreamApiName,
         delegate* unmanaged<NativeDownstreamAuthorizationHeaderResult*, void*, void> callback, void* callerContext)
     {
-        Complete(callback, AllocateHeaderResult(), callerContext);
+        SubmitGetAuthorizationHeader(context: null, downstreamApiInput, downstreamApiName, callback, callerContext);
     }
 
     /// <summary>
@@ -114,7 +114,7 @@ public static unsafe partial class Entrypoint
         NativeValidationResult* validationResult, NativeDownstreamApiInput* downstreamApiInput, byte* downstreamApiName,
         delegate* unmanaged<NativeDownstreamApiResult*, void*, void> callback, void* callerContext)
     {
-        Complete(callback, AllocateDownstreamResult(), callerContext);
+        SubmitCallDownstreamApi(validationResult, downstreamApiInput, downstreamApiName, callback, callerContext);
     }
 
     /// <summary>
@@ -129,58 +129,186 @@ public static unsafe partial class Entrypoint
         NativeDownstreamApiInput* downstreamApiInput, byte* downstreamApiName,
         delegate* unmanaged<NativeDownstreamApiResult*, void*, void> callback, void* callerContext)
     {
-        Complete(callback, AllocateDownstreamResult(), callerContext);
+        SubmitCallDownstreamApi(null, downstreamApiInput, downstreamApiName, callback, callerContext);
     }
 
-    private static NativeDownstreamAuthorizationHeaderResult* AllocateHeaderResult()
+    private static NativeDownstreamAuthorizationHeaderResult* GetAuthorizationHeader(
+        NativeValidationResult* context, NativeDownstreamAuthorizationHeaderInput* input, byte* downstreamApiName)
     {
-        NativeDownstreamAuthorizationHeaderResult* result = AllocateResult<NativeDownstreamAuthorizationHeaderResult>("Not implemented."u8);
-        result->HttpResponseStatusCode = 501;
-        result->ErrorDescription = (byte*)(result + 1);
-        return result;
+        IDisposable? lease = null;
+        Guid correlationId = Guid.Empty;
+        try
+        {
+            correlationId = Guid.NewGuid();
+            NativeAuthorizationHeaderRequest request = NativeAuthorizationHeaderRequest.Read(context, input, downstreamApiName, out correlationId);
+            lease = s_runtime.Acquire(out NativeEnvironment environment);
+            return (NativeDownstreamAuthorizationHeaderResult*)Task.Run(
+                () => NativeAuthorizationHeaderOperation.RunAsync(request, environment, lease, s_logging))
+                .GetAwaiter().GetResult();
+        }
+        catch (Exception error)
+        {
+            s_logging.BoundaryFailure("Native header acquisition failed.");
+            ReleaseLease(lease);
+            try
+            {
+                return (NativeDownstreamAuthorizationHeaderResult*)NativeAuthorizationHeaderOperation.Failure(error, correlationId);
+            }
+            catch (Exception)
+            {
+                s_logging.BoundaryFailure("Cannot produce a native header error result.");
+                return null;
+            }
+        }
     }
 
-    private static NativeDownstreamApiResult* AllocateDownstreamResult()
+    private static void SubmitGetAuthorizationHeader(NativeValidationResult* context, NativeDownstreamAuthorizationHeaderInput* input, byte* downstreamApiName,
+        delegate* unmanaged<NativeDownstreamAuthorizationHeaderResult*, void*, void> callback, void* callerContext)
     {
-        NativeDownstreamApiResult* result = AllocateResult<NativeDownstreamApiResult>("Not implemented."u8);
-        result->HttpResponseStatusCode = 501;
-        result->ErrorDescription = (byte*)(result + 1);
-        return result;
+        IDisposable? lease = null;
+        Guid correlationId = Guid.Empty;
+        try
+        {
+            correlationId = Guid.NewGuid();
+            if (callback is null)
+            {
+                throw new ArgumentException("A completion callback is required.");
+            }
+
+            NativeAuthorizationHeaderRequest request = NativeAuthorizationHeaderRequest.Read(context, input, downstreamApiName, out correlationId);
+            lease = s_runtime.Acquire(out NativeEnvironment environment);
+            NativeAuthorizationHeaderOperation.Submit(request, environment, lease, s_logging, (IntPtr)callback, (IntPtr)callerContext);
+        }
+        catch (Exception error)
+        {
+            s_logging.BoundaryFailure("Native header submission failed.");
+            ReleaseLease(lease);
+            if (callback is null)
+            {
+                return;
+            }
+
+            try
+            {
+                Complete(callback, (NativeDownstreamAuthorizationHeaderResult*)NativeAuthorizationHeaderOperation.Failure(error, correlationId), callerContext);
+            }
+            catch (Exception)
+            {
+                s_logging.BoundaryFailure("Cannot produce a native header error completion.");
+            }
+        }
+    }
+
+    private static NativeDownstreamApiResult* CallDownstreamApi(NativeValidationResult* context, NativeDownstreamApiInput* input, byte* name)
+    {
+        IDisposable? lease = null;
+        Guid correlationId = Guid.Empty;
+        try
+        {
+            correlationId = Guid.NewGuid();
+            NativeDownstreamApiRequest request = NativeDownstreamApiRequest.Read(context, input, name, out correlationId);
+            lease = s_runtime.Acquire(out NativeEnvironment environment);
+            return (NativeDownstreamApiResult*)System.Threading.Tasks.Task.Run(
+                () => NativeDownstreamApiOperation.RunAsync(request, environment, lease, s_logging)).GetAwaiter().GetResult();
+        }
+        catch (Exception error)
+        {
+            s_logging.BoundaryFailure("Native downstream call failed.");
+            ReleaseLease(lease);
+            try
+            {
+                return (NativeDownstreamApiResult*)NativeDownstreamApiOperation.Failure(error, correlationId);
+            }
+            catch (Exception)
+            {
+                s_logging.BoundaryFailure("Cannot produce a native downstream error result.");
+                return null;
+            }
+        }
+    }
+
+    private static void SubmitCallDownstreamApi(NativeValidationResult* context, NativeDownstreamApiInput* input, byte* name,
+        delegate* unmanaged<NativeDownstreamApiResult*, void*, void> callback, void* callerContext)
+    {
+        IDisposable? lease = null;
+        Guid correlationId = Guid.Empty;
+        try
+        {
+            correlationId = Guid.NewGuid();
+            if (callback is null)
+            {
+                throw new ArgumentException("A completion callback is required.");
+            }
+
+            NativeDownstreamApiRequest request = NativeDownstreamApiRequest.Read(context, input, name, out correlationId);
+            lease = s_runtime.Acquire(out NativeEnvironment environment);
+            NativeDownstreamApiOperation.Submit(request, environment, lease, s_logging, (IntPtr)callback, (IntPtr)callerContext);
+        }
+        catch (Exception error)
+        {
+            s_logging.BoundaryFailure("Native downstream submission failed.");
+            ReleaseLease(lease);
+            if (callback is null)
+            {
+                return;
+            }
+
+            try
+            {
+                Complete(callback, (NativeDownstreamApiResult*)NativeDownstreamApiOperation.Failure(error, correlationId), callerContext);
+            }
+            catch (Exception)
+            {
+                s_logging.BoundaryFailure("Cannot produce a native downstream error completion.");
+            }
+        }
+    }
+
+    private static void ReleaseLease(IDisposable? lease)
+    {
+        try
+        {
+            lease?.Dispose();
+        }
+        catch (Exception)
+        {
+            s_logging.BoundaryFailure("Native operation lease release failed.");
+        }
     }
 
     private static void Complete<T>(delegate* unmanaged<T*, void*, void> callback, T* result, void* callerContext)
         where T : unmanaged
     {
-        if (callback is null)
-        {
-            FreeResult(result);
-            Environment.FailFast("A Native AOT completion callback is required.");
-            return;
-        }
-
         try
         {
+            if (callback is null)
+            {
+                FreeResult(result);
+                s_logging.BoundaryFailure("A native completion callback is required.");
+                return;
+            }
+
             callback(result, callerContext);
         }
-        catch (Exception exception)
+        catch (Exception)
         {
-            Environment.FailFast("Native AOT completion callback failed.", exception);
+            s_logging.BoundaryFailure("Native error completion callback failed.");
         }
     }
 
     private static T* AllocateResult<T>(ReadOnlySpan<byte> errorDescription) where T : unmanaged
     {
+        T* result = null;
         try
         {
-            int size = sizeof(T) + errorDescription.Length + 1;
-            var result = (T*)Marshal.AllocCoTaskMem(size);
-            new Span<byte>(result, size).Clear();
+            result = NativeMarshalling.AllocateResult<T>(errorDescription.Length + 1);
             errorDescription.CopyTo(new Span<byte>(result + 1, errorDescription.Length));
             return result;
         }
-        catch (Exception exception)
+        catch (Exception)
         {
-            Environment.FailFast("Cannot allocate a Native AOT result.", exception);
+            FreeResult(result);
+            s_logging.BoundaryFailure("Cannot allocate a native result.");
             return null;
         }
     }

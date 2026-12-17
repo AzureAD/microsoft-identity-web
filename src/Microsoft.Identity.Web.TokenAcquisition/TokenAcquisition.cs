@@ -10,6 +10,7 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Linq;
 using System.Net.Http;
 using System.Security.Claims;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
@@ -267,10 +268,13 @@ namespace Microsoft.Identity.Web
                     throw;
                 }
 
-                Logger.TokenAcquisitionError(
-                    _logger,
-                    $"Certificate error detected. Retrying with next certificate (attempt {retryCount + 1}/{MaxCertificateRetries}). {exMsal.Message}",
-                    exMsal);
+                _logger.LogWarning(
+                    LoggingEventId.TokenAcquisitionError,
+                    exMsal,
+                    "[MsIdWeb] Certificate error detected. Retrying with next certificate (attempt {Attempt}/{MaxAttempts}). {MsalErrorMessage}",
+                    retryCount + 1,
+                    MaxCertificateRetries,
+                    exMsal.Message);
 
                 if (selectedCertificate != null && description != null)
                 {
@@ -286,7 +290,9 @@ namespace Microsoft.Identity.Web
                 _applicationsByAuthorityClientId[applicationKey] = null;
 
                 // Retry with incremented counter
-                return await AddAccountToCacheFromAuthorizationCodeInternalAsync(authCodeRedemptionParameters, retryCount + 1).ConfigureAwait(false);
+                return await RetryWithOriginalExceptionAsync(
+                    () => AddAccountToCacheFromAuthorizationCodeInternalAsync(authCodeRedemptionParameters, retryCount + 1),
+                    exMsal).ConfigureAwait(false);
             }
             catch (MsalException ex)
             {
@@ -495,10 +501,13 @@ namespace Microsoft.Identity.Web
                     throw;
                 }
 
-                Logger.TokenAcquisitionError(
-                    _logger,
-                    $"Certificate error detected. Retrying with next certificate (attempt {retryCount + 1}/{MaxCertificateRetries}). {exMsal.Message}",
-                    exMsal);
+                _logger.LogWarning(
+                    LoggingEventId.TokenAcquisitionError,
+                    exMsal,
+                    "[MsIdWeb] Certificate error detected. Retrying with next certificate (attempt {Attempt}/{MaxAttempts}). {MsalErrorMessage}",
+                    retryCount + 1,
+                    MaxCertificateRetries,
+                    exMsal.Message);
 
                 if (selectedCertificate != null && description != null)
                 {
@@ -514,14 +523,16 @@ namespace Microsoft.Identity.Web
                 _applicationsByAuthorityClientId[applicationKey] = null;
 
                 // Retry with incremented counter
-                return await GetAuthenticationResultForUserInternalAsync(
-                    scopes,
-                    authenticationScheme,
-                    tenantId,
-                    userFlow,
-                    user,
-                    tokenAcquisitionOptions,
-                    retryCount + 1).ConfigureAwait(false);
+                return await RetryWithOriginalExceptionAsync(
+                    () => GetAuthenticationResultForUserInternalAsync(
+                        scopes,
+                        authenticationScheme,
+                        tenantId,
+                        userFlow,
+                        user,
+                        tokenAcquisitionOptions,
+                        retryCount + 1),
+                    exMsal).ConfigureAwait(false);
             }
             catch (MsalUiRequiredException ex)
             {
@@ -1204,10 +1215,13 @@ namespace Microsoft.Identity.Web
                     throw;
                 }
 
-                Logger.TokenAcquisitionError(
-                    _logger,
-                    $"Certificate error detected. Retrying with next certificate (attempt {retryCount + 1}/{MaxCertificateRetries}). {exMsal.Message}",
-                    exMsal);
+                _logger.LogWarning(
+                    LoggingEventId.TokenAcquisitionError,
+                    exMsal,
+                    "[MsIdWeb] Certificate error detected. Retrying with next certificate (attempt {Attempt}/{MaxAttempts}). {MsalErrorMessage}",
+                    retryCount + 1,
+                    MaxCertificateRetries,
+                    exMsal.Message);
 
                 if (selectedCertificate != null && description != null)
                 {
@@ -1226,12 +1240,14 @@ namespace Microsoft.Identity.Web
                 _applicationsByAuthorityClientId[applicationKey] = null;
 
                 // Retry with incremented counter
-                return await GetAuthenticationResultForAppInternalAsync(
-                    scope,
-                    authenticationScheme,
-                    tenant,
-                    tokenAcquisitionOptions,
-                    retryCount + 1);
+                return await RetryWithOriginalExceptionAsync(
+                    () => GetAuthenticationResultForAppInternalAsync(
+                        scope,
+                        authenticationScheme,
+                        tenant,
+                        tokenAcquisitionOptions,
+                        retryCount + 1),
+                    exMsal).ConfigureAwait(false);
             }
             catch (MsalException ex)
             {
@@ -1532,6 +1548,26 @@ namespace Microsoft.Identity.Web
             }
         }
 
+        private static async Task<T> RetryWithOriginalExceptionAsync<T>(
+            Func<Task<T>> retry,
+            MsalServiceException originalException)
+        {
+            try
+            {
+                return await retry().ConfigureAwait(false);
+            }
+            catch (ArgumentException ex) when (
+                ex.ParamName == "clientCredentials" &&
+                ex.Message.StartsWith(IDWebErrorMessage.ClientCertificatesHaveExpiredOrCannotBeLoaded, StringComparison.Ordinal))
+            {
+                Exception innerException = ex.InnerException is null
+                    ? originalException
+                    : new AggregateException(originalException, ex.InnerException);
+
+                throw new ArgumentException(ex.Message, ex.ParamName, innerException);
+            }
+        }
+
         private bool ShouldRetry(
             MsalServiceException exMsal,
             X509Certificate2? certificate,
@@ -1829,10 +1865,11 @@ namespace Microsoft.Identity.Web
             }
             catch (Exception ex)
             {
-                Logger.TokenAcquisitionError(
-                    _logger,
-                    IDWebErrorMessage.ExceptionAcquiringTokenForConfidentialClient + ex.Message,
-                    ex);
+                _logger.LogWarning(
+                    LoggingEventId.TokenAcquisitionError,
+                    ex,
+                    "[MsIdWeb] {ErrorMessage}",
+                    IDWebErrorMessage.ExceptionAcquiringTokenForConfidentialClient + ex.Message);
                 throw;
             }
         }
@@ -1935,6 +1972,8 @@ namespace Microsoft.Identity.Web
 
             if (builder != null)
             {
+                string assertionCachePartition = "none";
+                string subAssertionCachePartition = "none";
                 builder.WithSendX5C(mergedOptions.SendX5C);
 
                 ClaimsPrincipal? userForCcsRouting = _tokenAcquisitionHost.GetUserFromRequest();
@@ -1985,6 +2024,12 @@ namespace Microsoft.Identity.Web
                             // Check assertion and sub_assertion passed from merging extra query parameters to ensure they do not contain unsupported character(s).
                             CheckAssertionsForInjectionAttempt(assertion, subAssertion);
 
+                            using (var sha256 = SHA256.Create())
+                            {
+                                assertionCachePartition = Convert.ToBase64String(sha256.ComputeHash(Encoding.UTF8.GetBytes(assertion)));
+                                subAssertionCachePartition = Convert.ToBase64String(sha256.ComputeHash(Encoding.UTF8.GetBytes(subAssertion)));
+                            }
+
                             builder.OnBeforeTokenRequest((data) =>
                             {
                                 // Replace the assertion and adds sub_assertion with the values from the extra query parameters
@@ -1997,6 +2042,19 @@ namespace Microsoft.Identity.Web
                             // as they are already handled as body parameters.
                             dict.Remove(assertionConstant);
                             dict.Remove(subAssertionConstant);
+                        }
+                        else if (!string.IsNullOrEmpty(tokenAcquisitionOptions.LongRunningWebApiSessionKey)
+                            && mergedOptions.AgentContext == null)
+                        {
+                            // MSAL also partitions refresh tokens by cache-key query parameters.
+                            // Routing hints are per request and need not be replayed to resume a session.
+                            foreach (string routingKey in new[] { "slice", Constants.TestSlice })
+                            {
+                                if (dict.TryGetValue(routingKey, out var routingParameter))
+                                {
+                                    dict[routingKey] = (routingParameter.value, false);
+                                }
+                            }
                         }
 
                         builder.WithExtraQueryParameters(dict);
@@ -2021,6 +2079,10 @@ namespace Microsoft.Identity.Web
                         builder.WithSignedHttpRequestProofOfPossession(tokenAcquisitionOptions.PoPConfiguration);
                     }
                 }
+
+                // Apply reserved components last, including for ordinary requests, to exclude legacy entries and caller overrides.
+                builder.WithCachePartitionKey("idweb_obo_assertion_v2", assertionCachePartition, partitionRefreshToken: true);
+                builder.WithCachePartitionKey("idweb_obo_sub_assertion_v2", subAssertionCachePartition, partitionRefreshToken: true);
 
                 if (mergedOptions.AgentContext is { } agentContext)
                 {

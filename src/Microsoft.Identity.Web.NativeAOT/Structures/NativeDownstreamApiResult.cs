@@ -32,7 +32,7 @@ public unsafe struct NativeDownstreamApiResult
     public byte* WWWAuthenticate;
 
     /// <summary>
-    /// Optional zero-terminated UTF-8 response body, limited to 16 MiB.
+    /// Optional zero-terminated UTF-8 response body.
     /// </summary>
     public byte* DownstreamApiResult;
 }

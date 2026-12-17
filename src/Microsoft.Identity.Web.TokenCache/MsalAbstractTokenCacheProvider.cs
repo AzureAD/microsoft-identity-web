@@ -1,7 +1,6 @@
 ﻿// Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
-using System.Security.Cryptography;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Logging;
@@ -141,22 +140,12 @@ namespace Microsoft.Identity.Web.TokenCacheProviders
             }
         }
 
-        // Tries to unprotect the bytes if protection is enabled and the cache is encrypted.
-        // If the cache is unencrypted, returns the same bytes.
-        // Returns null, if the bytes are null.
+        // Encrypted caches reject plaintext and corrupted entries before deserialization.
         private byte[]? UnprotectBytes(byte[]? msalBytes)
         {
             if (msalBytes != null && _protector != null)
             {
-                try
-                {
-                    return _protector.Unprotect(msalBytes);
-                }
-                catch (CryptographicException)
-                {
-                    // Also handles case of previously unencrypted cache
-                    return msalBytes;
-                }
+                return _protector.Unprotect(msalBytes);
             }
 
             return msalBytes;

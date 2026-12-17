@@ -2,35 +2,40 @@
 // Licensed under the MIT License.
 
 using System;
-using System.Threading.Tasks;
+using System.Threading;
 
 namespace Microsoft.Identity.Web.NativeAOT;
 
-internal sealed class NativeRuntime
+internal sealed class NativeRuntime(NativeLogCallbacks logging)
 {
-    private readonly object _configureLock = new();
     private NativeEnvironment? _environment;
 
-    internal void Configure()
+    internal NativeEnvironment Environment
     {
-        var replacement = new NativeEnvironment();
-        NativeEnvironment? previous;
-
-        lock (_configureLock)
+        get
         {
-            previous = _environment;
-            _environment = replacement;
-        }
-
-        if (previous is not null)
-        {
-            _ = Task.Run(() => RetireEnvironmentAsync(previous));
+            return Volatile.Read(ref _environment)
+                ?? throw new InvalidOperationException("Configure the native library first.");
         }
     }
 
-    private static async Task RetireEnvironmentAsync(NativeEnvironment environment)
+    internal IDisposable Acquire(out NativeEnvironment environment)
     {
-        await Task.Delay(TimeSpan.FromMinutes(15)).ConfigureAwait(false);
-        environment.Dispose();
+        while (true)
+        {
+            NativeEnvironment selected = Volatile.Read(ref _environment)
+                ?? throw new InvalidOperationException("Configure the native library first.");
+            if (selected.TryRetain())
+            {
+                environment = selected;
+                return new NativeRuntimeLease(selected);
+            }
+        }
+    }
+
+    internal void Configure(string json, string sectionName)
+    {
+        var replacement = new NativeEnvironment(json, sectionName, logging);
+        Interlocked.Exchange(ref _environment, replacement)?.Release();
     }
 }

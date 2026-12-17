@@ -104,23 +104,26 @@ result with the matching export. Synchronous exports return read-only
 The matching free exports release the allocation without wiping its contents.
 Alternatively, use `CoTaskMemFree` on Windows, `free` on Linux or C++
 `IdWeb::ResultPtr<T>`; these also release it without wiping.
-Never free embedded pointers separately. Returned Windows
-binding certificates have independent ownership, described below.
+Never free embedded pointers separately.
 
 `ResultPtr<T>` is a const, noncopyable and nonmovable owner. Construct it
 directly from a returned result pointer and let it release the allocation at
 scope exit; its const qualification prevents `reset()` and `release()`.
 
-Async exports return `void` and invoke completion exactly once on
+Async exports return `void` and normally invoke completion exactly once on
 success or failure with `(result, callerContext)`, possibly inline before
 the export returns. Free the completion result with the same free export used
 for synchronous results. Callbacks can run concurrently, have no thread affinity,
 may reenter APIs, and must not throw or block indefinitely.
 
 Recoverable failures return owned error results; managed exceptions do not
-unwind through the ABI. If allocation or callback delivery makes safe reporting
-impossible, the library terminates the process. Invalid pointers and double
-frees are not recoverable input errors.
+unwind through the ABI. Boundary exceptions are logged and error-result delivery
+is attempted; exceptions from the final fallback are contained rather than
+explicitly terminating the process. If allocation or callback delivery makes
+safe reporting impossible, synchronous exports may return NULL and asynchronous
+completion may be unavailable. A missing completion callback is logged and the
+request is not started. Invalid pointers, double frees and process-corrupting
+runtime faults are not recoverable input errors.
 
 Control results use integer `errorCode` values, not an enum:
 0 for success, 100 for configuration errors and 200 for logging callback
@@ -135,10 +138,22 @@ application and `DownstreamApis` for named downstream services. Arbitrary
 managed plugin activation is not supported under AOT.
 
 Configure additional applications as root sections with credentials and
-`Instance` or `Authority`, or under `Applications`. `Name`, when supplied on a
-root application, is its selector; otherwise use the section key. Set the named
-service's `AcquireTokenOptions.AuthenticationOptionsName` to select it. Names are
-case-insensitive and must be unique; unknown names fail.
+`Instance` or `Authority`, or under `Applications`. A nonempty `Name` on a root
+application is its named selector; other root applications use the section key.
+The selected application (`AzureAd` by default) also supplies the default unnamed
+options, matching managed IdWeb. Omit `AcquireTokenOptions.AuthenticationOptionsName`
+or leave it null/empty to use those defaults; set it to an explicit name to select
+another registered application. Application names
+are case-sensitive, matching managed IdWeb named options, and must be unique;
+unknown names fail. For example, `Other`, `other` and `OTHER` are distinct
+selectors. Configuration keys and section lookup remain case-insensitive.
+Downstream service selectors also match their registered managed option names
+exactly; an unknown or differently cased selector fails rather than using defaults.
+To configure applications whose selectors differ only by case, use distinct
+root sections with explicit `Name` values; configuration keys themselves cannot
+distinguish casing.
+Application options default `SendX5C` to `true`; set `SendX5C` to `false`
+explicitly to disable sending the certificate chain.
 
 Header and HTTP inputs each contain a top-level `correlationId` and shared,
 embedded `overrides`. `IdWebDownstreamApiOptionsOverrides` and
@@ -168,22 +183,33 @@ relative path, long-running OBO session key and client assertion claims.
 Where supported by managed options, additional acquisition and HTTP settings
 are configured on named services, not supplied through extra native request
 structures.
-`overrides.forceRefresh` remains a four-byte C integer and must be 0 (permit
-cached tokens) or 1 (force refresh), always overriding the configured value.
-Explicit tenant/claims fields take precedence over acquisition defaults.
-Native `overrides.claimsJson` is URL-decoded once; encode literal `+` and `%`.
+`overrides.forceRefresh`: pass 0 to permit cached tokens or 1 to force refresh.
+It always overrides the configured value and is read using the managed Boolean
+property without extra integer validation. Explicit tenant/claims fields take
+precedence over acquisition defaults. Native `overrides.claimsJson` is
+URL-decoded once; encode literal `+` and `%`.
 
 Header requests can omit the service name when explicit scopes are supplied.
-HTTP requests require a named service with an HTTPS `BaseUrl`. NULL scopes/count
-zero inherit service scopes; a non-NULL pointer/count zero explicitly clears
-them. Application acquisition requires exactly one `resource/.default` scope.
+HTTP requests require a named service with an HTTPS `BaseUrl`. A NULL scopes
+pointer or zero count inherits service scopes; the count is ignored
+for a NULL pointer. A supplied nonempty native array is limited to 256 entries.
+Configured scope lists are not capped by the native array limit.
+Application acquisition requires exactly one `resource/.default` scope.
 
-`RequestAppToken` selects application or user acquisition. When absent, a user
-assertion or long-running OBO session selects user
-acquisition; otherwise application acquisition is used. Managed identity is
-application-only. A user flow without user context fails rather than falling
-back to an application token. HTTP services with no effective scopes are
-anonymous and do not acquire a token.
+Native input strings use runtime UTF-8 replacement decoding.
+They must be NULL-terminated and remain readable until submission returns.
+The native adapter imposes no per-field string-size or request/response-body-size
+caps; managed SDK, HTTP-client and allocation limits still apply.
+Acquisition and downstream calls use managed SDK/HTTP-client timeout behavior,
+without an additional native deadline.
+
+The named service's `RequestAppToken` selects application (`true`) or user
+(`false`) acquisition. It defaults to `false`, including when no service name
+is supplied. Application acquisition requires a named service with
+`RequestAppToken: true`; supplying or omitting a subject token does not change
+the selected flow. A user flow requires a user assertion or an existing
+long-running OBO session and never falls back to an application token.
+HTTP services with no effective scopes are anonymous and do not acquire a token.
 
 Unless qualified otherwise, the request fields below belong to `input.overrides`.
 
@@ -191,9 +217,13 @@ Unless qualified otherwise, the request fields below belong to `input.overrides`
 |---|---|
 | OBO | Supply an authenticated caller's compact JWT in `IdWebValidationResult.subjectToken`. Independently supply `overrides.signedClientAssertion` when the middle tier authenticates with a caller-signed client assertion. |
 | Long-running OBO | Start with a user assertion and `longRunningWebApiSessionKey`; `"AllocateForMe"` generates a key. Resume using the returned key without an assertion. |
-| Pure managed identity | Configure the named service's `AcquireTokenOptions.ManagedIdentity`; set `UserAssignedClientId` for a user-assigned identity. |
+| Pure managed identity with mTLS PoP | Configure the named service's `ProtocolScheme: "MTLS_POP"` and `AcquireTokenOptions.ManagedIdentity`; set `UserAssignedClientId` for a user-assigned identity. Requires an IMDS v2-capable Azure VM/VMSS. |
 | Request-local client | Set `managedIdentityClientId` and exactly one of `managedIdentityBase64encodedCertificate` (base64 private-key container) or `signedClientAssertion`; optional `azureRegion`. |
 | Assertion FMI | JSON defaults use `ExtraParameters.IDWEB_FMI_PATH_FOR_CLIENT_ASSERTION`. `fmiPath` separately selects the acquired token's path. |
+
+Allocate long-running OBO sessions with a header acquisition, which returns the
+generated key. HTTP calls can reuse an existing key but reject automatic session
+allocation because their result structure cannot return it.
 
 ### Credentials and caching
 
@@ -204,13 +234,12 @@ Supported sources include `ClientSecret`, `Path`, `Base64Encoded`,
 The managed loader selects a loadable credential; this does not promise retry
 with another credential after endpoint rejection.
 
-`CustomSignedAssertion` supports these statically registered provider names:
+`CustomSignedAssertion` provider availability:
 
 | Provider | Settings |
 |---|---|
-| `NativeSuppliedClientAssertion` | `CustomSignedAssertionProviderData.SignedAssertion` contains a host-signed JWT. |
 | `NativePerRequestClientAssertion` | Supply `overrides.signedClientAssertion` on every acquisition. |
-| `OidcIdpSignedAssertion` | `CustomSignedAssertionProviderData.ConfigurationSection` identifies the bootstrap application section. |
+| `OidcIdpSignedAssertion` | Unavailable in this revision; the managed `AddOidcFic` provider is not registered. |
 
 Assertions require a signed, non-encrypted compact JWT with future `exp`.
 Per-request assertions must match the selected client ID, are copied before
@@ -218,9 +247,9 @@ async return and are rechecked before use. The identity provider validates
 signatures. The host owns renewal; assertion rotation alone does not bypass the
 access-token cache. Certificate loading is lazy and follows managed ownership.
 
-OIDC federation uses managed `AddOidcFic` behavior, including bootstrap warm-up,
-FMI, `TokenExchangeUrl` and root `CloudMetadata` audience overrides. Provision
-federation trust separately. Root `KeyAttestation.Enabled: true` registers the
+OIDC federation through `OidcIdpSignedAssertion` is a follow-up feature; a project
+reference to the managed package does not enable its provider.
+Root `KeyAttestation.Enabled: true` registers the
 managed key-attestation provider; its OS, Credential Guard and environment
 requirements still apply.
 
@@ -241,6 +270,8 @@ settings bind to the managed cache options:
 ```
 
 `SizeLimit` is measured in serialized-cache bytes; zero prevents retention.
+The four settings above plus `TrackLinkedCacheEntries` and `TrackStatistics` are
+bound explicitly; runtime-only cache properties are not configuration inputs.
 These settings do not configure MSAL's managed-identity cache. There are no
 native cache callbacks, distributed-cache providers, account-removal exports
 or raw refresh-token import/export.
@@ -249,17 +280,51 @@ or raw refresh-token import/export.
 
 | Mode | Selection and ownership |
 |---|---|
-| Bearer | Default token/header mode. |
+| Bearer | Default token/header mode; omit `ProtocolScheme` or set it to `Bearer`. |
 | mTLS-bound token | Configure `ProtocolScheme = "MTLS_POP"` on the named service for application headers or HTTP. Requires an actual bound token and usable private-key certificate; no ordinary HTTP fallback. |
-| Certificate-only mTLS | Configure `ProtocolScheme = "MTLS"` on the named HTTP service to use the selected application's certificate without acquiring a token. |
+| Certificate-only mTLS / signed HTTP PoP | Not exposed by this native facade. |
 
 The native request ABI does not expose per-request protocol or PoP signing
 settings.
+
+For example, reuse the selected application's certificate credential with a
+named application-token service:
+
+```json
+{
+  "DownstreamApis": {
+    "BoundApi": {
+      "BaseUrl": "https://<api-host>/",
+      "Scopes": ["api://<resource-id>/.default"],
+      "RequestAppToken": true,
+      "ProtocolScheme": "MTLS_POP"
+    }
+  }
+}
+```
+
+Call the existing header or downstream exports with `"BoundApi"`; synchronous
+and asynchronous forms use the same acquisition path. Protocol selection is
+case-insensitive. mTLS PoP does not support user/OBO or anonymous acquisition.
+A caller-supplied signed assertion alone cannot supply its binding certificate.
+Request-local certificate overrides remain supported.
+
+Certificate credentials, pure managed identity (`AcquireTokenOptions.ManagedIdentity`)
+and federated `SignedAssertionFromManagedIdentity` credentials use the managed
+IdWeb/MSAL binding implementation. Managed identity and federation need the
+corresponding Azure identity/IMDS environment; local certificate configuration
+does not simulate those flows. Do not set confidential-client overrides on a
+pure managed-identity request.
 
 Windows `MTLS_POP` header results return a duplicated `PCCERT_CONTEXT`.
 It outlives the result and must be freed independently with
 `CertFreeCertificateContext` after TLS use. Other platforms return no native
 certificate context; use downstream exports for SDK-owned mTLS HTTP.
+For native-owned HTTP on Windows, present that same certificate during TLS and
+send the returned Authorization header; the header alone is insufficient.
+For Azure Key Vault, also configure the named service's
+`ExtraHeaderParameters: { "x-ms-tokenboundauth": "true" }` to request certificate
+presentation. Native-owned HTTP callers must add that header themselves.
 Certificate credentials can also use managed `UseBoundCredential` to authenticate
 at the token endpoint while acquiring a Bearer token.
 
@@ -276,8 +341,12 @@ challenge to the caller. Set `GraphAuthentication` on a service to use IdWeb's
 Graph provider. Only its allowed Graph hosts receive a token; other HTTPS hosts
 are still called anonymously. Hosts own Graph JSON serialization.
 
-Request bodies are limited to 1 MiB;
-ordinary response bodies to 16 MiB and managed mTLS buffering to 1 MiB.
+Request and ordinary response bodies have no additional native-adapter size cap.
+Managed mTLS buffering remains limited to 1 MiB by the managed SDK.
+The native adapter borrows the managed process-wide mTLS client pool rather than
+disposing it when a configuration retires. Pooled mTLS clients follow the managed
+pool's eviction policy and otherwise remain until process exit. Ordinary HTTP
+clients continue to use the current configuration's HTTP client factory.
 
 OBO supports a caller-supplied signed client assertion for middle-tier
 authentication independently of the inbound user assertion being exchanged.
@@ -309,17 +378,19 @@ additional response metadata or a separate observed HTTP-status field.
 
 Error descriptions, metadata and response bodies may contain sensitive data;
 do not log them automatically. The process-wide log callback emits fixed facade
-diagnostics and forwards managed IdWeb/MSAL/HttpClient messages, preserving
-managed text/redaction and including category/event IDs. SDK events use standard
-`Logging:LogLevel` configuration and category filters (default: Information).
-Existing managed PII settings are passed through unchanged; there are no
-native-specific logging switches or additional redaction rules.
-SDK text can expose identifiers, URLs and provider diagnostics; use it only
-in trusted diagnostic environments.
+diagnostics and forwards managed IdWeb/MSAL/HttpClient messages with category/event
+IDs. The .NET logging pipeline redacts classified values as `[Redacted]` before
+callback delivery. SDK events use standard `Logging:LogLevel` configuration and
+category filters (default: Information); managed PII settings still apply.
+Redaction does not scrub arbitrary unclassified or preformatted text, which can
+expose identifiers, URLs and provider diagnostics. Protect diagnostic output.
 `IdWebLogMessageCallbackContext` contains `message` followed by `level`.
 C severity names are `IdWebLogLevelTrace` through `IdWebLogLevelNone`,
 with values 0 through 6.
 Free every delivered log message.
+Logging from within the callback can invoke it recursively; prevent unbounded
+recursion. If a drain is interrupted, delivery stays closed, and reassignment is
+allowed once active callbacks finish.
 `IdWebUnassignLogMessageCallback()` must drain successfully before callback
 code or context is released.
 
@@ -336,4 +407,5 @@ From the repository root, using the repository-configured package sources:
 
 ```powershell
 dotnet publish .\src\Microsoft.Identity.Web.NativeAOT\Microsoft.Identity.Web.NativeAOT.csproj -c Release -f net10.0 -r win-x64 -p:TargetFrameworks=net10.0
+dotnet test .\tests\Microsoft.Identity.Web.NativeAOT.Tests\Microsoft.Identity.Web.NativeAOT.Tests.csproj -c Release -f net10.0 -p:TargetFrameworks=net10.0
 ```
