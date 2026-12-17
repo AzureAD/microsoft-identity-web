@@ -37,27 +37,27 @@ namespace Microsoft.Identity.Web.Test
         }
 
         [Fact]
-        public void GetAuthenticationInfo_NullResponse_ThrowsArgumentNullException()
+        public void GetIdWebAuthenticationInfo_NullResponse_ThrowsArgumentNullException()
         {
             // Arrange
             HttpResponseMessage response = null!;
 
             // Act
-            var exception = Assert.Throws<ArgumentNullException>(() => response.GetAuthenticationInfo());
+            var exception = Assert.Throws<ArgumentNullException>(() => response.GetIdWebAuthenticationInfo());
 
             // Assert
             Assert.Equal("response", exception.ParamName);
         }
 
         [Fact]
-        public void GetAuthenticationInfo_UntrackedResponse_ReturnsNull()
+        public void GetIdWebAuthenticationInfo_UntrackedResponse_ReturnsNull()
         {
             // Arrange
             using var response = new HttpResponseMessage(HttpStatusCode.OK);
             response.Headers.TryAddWithoutValidation("X-Mtls-Certificate-Thumbprint", "server-value");
 
             // Act
-            HttpResponseAuthenticationInfo? info = response.GetAuthenticationInfo();
+            HttpResponseAuthenticationInfo? info = response.GetIdWebAuthenticationInfo();
 
             // Assert
             Assert.Null(info);
@@ -104,12 +104,12 @@ namespace Microsoft.Identity.Web.Test
             // Assert
             Assert.Same(secondResponse, response);
             Assert.Equal(finalStatus, response.StatusCode);
-            Assert.Equal(firstThumbprint, firstResponse.GetAuthenticationInfo()?.MtlsCertificateThumbprint256);
-            var info = response.GetAuthenticationInfo();
+            Assert.Equal(firstThumbprint, firstResponse.GetIdWebAuthenticationInfo()?.MtlsCertificateThumbprint256);
+            var info = response.GetIdWebAuthenticationInfo();
             Assert.NotNull(info);
             Assert.Equal(secondThumbprint, info.MtlsCertificateThumbprint256);
             Assert.Matches("^[0-9A-F]{64}$", info.MtlsCertificateThumbprint256);
-            Assert.Same(info, response.GetAuthenticationInfo());
+            Assert.Same(info, response.GetIdWebAuthenticationInfo());
         }
 
         [Fact]
@@ -157,8 +157,8 @@ namespace Microsoft.Identity.Web.Test
             using var firstResponse = await firstSend;
 
             // Assert
-            Assert.Equal(firstCertificate.GetCertHashString(HashAlgorithmName.SHA256), firstResponse.GetAuthenticationInfo()?.MtlsCertificateThumbprint256);
-            Assert.Equal(secondCertificate.GetCertHashString(HashAlgorithmName.SHA256), secondResponse.GetAuthenticationInfo()?.MtlsCertificateThumbprint256);
+            Assert.Equal(firstCertificate.GetCertHashString(HashAlgorithmName.SHA256), firstResponse.GetIdWebAuthenticationInfo()?.MtlsCertificateThumbprint256);
+            Assert.Equal(secondCertificate.GetCertHashString(HashAlgorithmName.SHA256), secondResponse.GetIdWebAuthenticationInfo()?.MtlsCertificateThumbprint256);
         }
 
         [Fact]
@@ -432,7 +432,7 @@ namespace Microsoft.Identity.Web.Test
             // Assert
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             Assert.Equal(information.AuthorizationHeaderValue, capturedHeader);
-            Assert.Equal(certificate.GetCertHashString(HashAlgorithmName.SHA256), response.GetAuthenticationInfo()?.MtlsCertificateThumbprint256);
+            Assert.Equal(certificate.GetCertHashString(HashAlgorithmName.SHA256), response.GetIdWebAuthenticationInfo()?.MtlsCertificateThumbprint256);
             mtlsFactory.Received(1).GetHttpClient(certificate);
             await provider.Received(1).CreateAuthorizationHeaderInformationAsync(
                 Arg.Any<IEnumerable<string>>(),
@@ -476,7 +476,7 @@ namespace Microsoft.Identity.Web.Test
             // Assert
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             Assert.Equal("Bearer rich-token", capturedHeader);
-            Assert.Null(response.GetAuthenticationInfo());
+            Assert.Null(response.GetIdWebAuthenticationInfo());
             await provider.DidNotReceive().CreateAuthorizationHeaderAsync(
                 Arg.Any<IEnumerable<string>>(), Arg.Any<AuthorizationHeaderProviderOptions>(),
                 Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>());
@@ -633,7 +633,7 @@ namespace Microsoft.Identity.Web.Test
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             Assert.Equal(new string?[] { null, claims }, capturedClaims);
             Assert.Equal(new[] { "CustomBound first-token", "CustomBound second-token" }, observedHeaders);
-            Assert.Equal(secondCertificate.GetCertHashString(HashAlgorithmName.SHA256), response.GetAuthenticationInfo()?.MtlsCertificateThumbprint256);
+            Assert.Equal(secondCertificate.GetCertHashString(HashAlgorithmName.SHA256), response.GetIdWebAuthenticationInfo()?.MtlsCertificateThumbprint256);
             Assert.NotSame(capturedOptions[0].AcquireTokenOptions, capturedOptions[1].AcquireTokenOptions);
             Assert.Same(request, capturedOptions[0].AcquireTokenOptions.GetHttpRequestMessage());
             var retryRequest = capturedOptions[1].AcquireTokenOptions.GetHttpRequestMessage();
@@ -1162,7 +1162,7 @@ namespace Microsoft.Identity.Web.Test
 
             // Verify authorization header was set on the request
             Assert.Equal("MTLS_POP test-bound-token", mockMtlsHandler.ActualRequestMessage.Headers.GetValues("Authorization").First());
-            Assert.Equal(testCertificate.GetCertHashString(HashAlgorithmName.SHA256), response.GetAuthenticationInfo()?.MtlsCertificateThumbprint256);
+            Assert.Equal(testCertificate.GetCertHashString(HashAlgorithmName.SHA256), response.GetIdWebAuthenticationInfo()?.MtlsCertificateThumbprint256);
         }
 
         [Theory]

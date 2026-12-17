@@ -41,11 +41,11 @@ public static class HttpResponseMessageAuthenticationExtensions
     /// <example>
     /// <code>
     /// using var response = await httpClient.GetAsync("https://api.contoso.com/data");
-    /// HttpResponseAuthenticationInfo? authenticationInfo = response.GetAuthenticationInfo();
+    /// HttpResponseAuthenticationInfo? authenticationInfo = response.GetIdWebAuthenticationInfo();
     /// string? thumbprint = authenticationInfo?.MtlsCertificateThumbprint256;
     /// </code>
     /// </example>
-    public static HttpResponseAuthenticationInfo? GetAuthenticationInfo(this HttpResponseMessage response)
+    public static HttpResponseAuthenticationInfo? GetIdWebAuthenticationInfo(this HttpResponseMessage response)
     {
         if (response is null)
         {

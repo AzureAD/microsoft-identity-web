@@ -127,13 +127,13 @@ If you supply your own `IMsalHttpClientFactory`, implement `IMsalMtlsHttpClientF
 
 ### Inspect the certificate for a message-handler response
 
-When using `MicrosoftIdentityMessageHandler`, call `GetAuthenticationInfo()` on a response to retrieve its authentication metadata. The returned `HttpResponseAuthenticationInfo` class exposes the client certificate thumbprint and can accommodate additional metadata in the future:
+When using `MicrosoftIdentityMessageHandler`, call `GetIdWebAuthenticationInfo()` on a response to retrieve its authentication metadata. The returned `HttpResponseAuthenticationInfo` class exposes the client certificate thumbprint and can accommodate additional metadata in the future:
 
 ```csharp
 using Microsoft.Identity.Web;
 
 using var response = await httpClient.GetAsync("https://api.contoso.com/data");
-HttpResponseAuthenticationInfo? authenticationInfo = response.GetAuthenticationInfo();
+HttpResponseAuthenticationInfo? authenticationInfo = response.GetIdWebAuthenticationInfo();
 string? thumbprint = authenticationInfo?.MtlsCertificateThumbprint256;
 ```
 
