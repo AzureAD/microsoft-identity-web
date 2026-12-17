@@ -1,23 +1,73 @@
-name: Performance benchmarks (Azure Pipelines)
+name: Publish performance benchmarks
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '*/15 * * * *'
 
-permissions: {}
+permissions:
+  contents: read
+
+# The action and inbox acknowledgements share one gh-pages branch.
+concurrency:
+  group: benchmark-gh-pages
+  cancel-in-progress: false
 
 jobs:
-  benchmark:
-    name: Open Azure Pipelines performance benchmarks
+  publish:
+    # Manual branch dispatches are maintainer-trusted, but may publish only that branch's lab inbox.
+    # Never execute code from an inbox or pull-request artifact.
+    if: github.repository == 'AzureAD/microsoft-identity-web' && (github.ref == 'refs/heads/master' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pages: write
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        category: [Offline, RequiresLab]
     steps:
-      - name: Show benchmark instructions
-        shell: bash
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: gh-pages
+          path: .benchmark-pages
+      - name: Validate and prepare one pending run
+        id: inbox
+        shell: pwsh
         run: |
-          {
-            echo '## Performance benchmarks run in Azure Pipelines'
-            echo ''
-            echo 'Queue the [Azure Pipelines build](https://identitydivision.visualstudio.com/a7934fdd-dcde-4492-a406-7fad6ac00e17/_build?definitionId=3100) manually and select **Performance (.NET 8, certificate)**.'
-            echo 'Other stages can be deselected when only running benchmarks.'
-            echo ''
-            echo 'Reports and logs are published in the build summary and the **token-acquisition-benchmarks** artifact.'
-            echo 'This GitHub workflow only shows these instructions; it does not run benchmarks or access credentials.'
-          } >> "$GITHUB_STEP_SUMMARY"
+          ./tests/PerformanceTests/Receive-BenchmarkInbox.ps1 -Command Prepare `
+            -Category '${{ matrix.category }}' -PagesDirectory .benchmark-pages `
+            -OutputDirectory '.benchmark-publication' -PublisherRef $env:GITHUB_REF
+      - name: Publish aggregated latency benchmarks
+        id: benchmark
+        if: steps.inbox.outputs.ready == 'true'
+        # Push events override ref with head_commit; keep schedule/manual triggers.
+        uses: benchmark-action/github-action-benchmark@cc9ac13ce81036c9b67fcfe2cb95ca366684b9ea # v1.19.3, same pin as MSAL.NET
+        with:
+          name: ${{ steps.inbox.outputs.suite }}
+          tool: benchmarkdotnet
+          output-file-path: .benchmark-publication/aggregate.json
+          ref: ${{ steps.inbox.outputs.source-sha }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          auto-push: true
+          gh-pages-branch: gh-pages
+          benchmark-data-dir-path: ${{ steps.inbox.outputs.data-path }}
+          alert-threshold: '130%'
+          fail-on-alert: true
+          comment-on-alert: true
+          summary-always: true
+      - name: Verify published data and acknowledge inbox
+        if: always() && steps.inbox.outputs.ready == 'true' && steps.benchmark.outcome != 'skipped'
+        shell: pwsh
+        run: |
+          ./tests/PerformanceTests/Receive-BenchmarkInbox.ps1 -Command Complete `
+            -Category '${{ matrix.category }}' -PagesDirectory .benchmark-pages `
+            -OutputDirectory '.benchmark-publication'
+      - name: Request legacy Pages rebuild even after a regression
+        if: always() && steps.inbox.outputs.ready == 'true' && steps.benchmark.outcome != 'skipped'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh api --method POST repos/${{ github.repository }}/pages/builds
