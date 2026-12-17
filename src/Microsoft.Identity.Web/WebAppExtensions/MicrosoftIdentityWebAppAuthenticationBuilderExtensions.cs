@@ -2,8 +2,6 @@
 // Licensed under the MIT License.
 
 using System;
-using System.Threading;
-using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OAuth.Claims;
@@ -16,10 +14,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Identity.Web.Resource;
-using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
-using Microsoft.IdentityModel.Tokens;
-using Microsoft.IdentityModel.Validators;
 using System.Linq;
 using System.Diagnostics.CodeAnalysis;
 
@@ -30,21 +25,6 @@ namespace Microsoft.Identity.Web
     /// </summary>
     public static class MicrosoftIdentityWebAppAuthenticationBuilderExtensions
     {
-        private sealed class ValidationConfigurationManager : BaseConfigurationManager
-        {
-            private readonly IConfigurationManager<OpenIdConnectConfiguration> _configurationManager;
-
-            public ValidationConfigurationManager(IConfigurationManager<OpenIdConnectConfiguration> configurationManager)
-            {
-                _configurationManager = configurationManager;
-            }
-
-            public override async Task<BaseConfiguration> GetBaseConfigurationAsync(CancellationToken cancellationToken)
-                => await _configurationManager.GetConfigurationAsync(cancellationToken).ConfigureAwait(false);
-
-            public override void RequestRefresh() => _configurationManager.RequestRefresh();
-        }
-
         /// <summary>
         /// Add authentication to a web app with Microsoft identity platform.
         /// This method expects the configuration file will have a section, named "AzureAd" as default,
@@ -396,8 +376,6 @@ namespace Microsoft.Identity.Web
                         microsoftIdentityIssuerValidatorFactory.GetAadIssuerValidator(options.Authority).Validate;
                     }
 
-                    options.TokenValidationParameters.EnableAadSigningKeyIssuerValidation();
-
                     // Avoids having users being presented the select account dialog when they are already signed-in
                     // for instance when going through incremental consent
                     var redirectToIdpHandler = options.Events.OnRedirectToIdentityProvider;
@@ -472,13 +450,6 @@ namespace Microsoft.Identity.Web
 
                         diagnostics.Subscribe(options.Events);
                     }
-                })
-                .PostConfigure(options =>
-                {
-                    // OIDC post-configuration has now created the manager, including for static metadata.
-                    options.TokenValidationParameters.ConfigurationManager ??=
-                        options.ConfigurationManager as BaseConfigurationManager
-                        ?? new ValidationConfigurationManager(options.ConfigurationManager!);
                 });
         }
 

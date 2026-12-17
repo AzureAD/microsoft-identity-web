@@ -6,10 +6,6 @@
 - Preserve caller-supplied in-memory certificates during authentication recovery so subsequent token requests can reuse them. See [#4153](https://github.com/AzureAD/microsoft-identity-web/pull/4153).
 - Return Blazor users to the original page and query string after consent instead of redirecting them to the application root. See [#4143](https://github.com/AzureAD/microsoft-identity-web/pull/4143).
 
-### Token validation and caching
-- Validate the signing key's issuer in ASP.NET Core and OWIN web apps and keep token-specific audience defaults separate from shared validation settings. See [#4161](https://github.com/AzureAD/microsoft-identity-web/pull/4161).
-- Encrypted token caches now reject plaintext or undecryptable entries with `CryptographicException`. Before enabling encryption on an existing cache, clear its token entries or use a new cache namespace across all instances. See [#4161](https://github.com/AzureAD/microsoft-identity-web/pull/4161).
-
 ### Entra Sidecar
 - Limit the token cache to 64 MiB and token acquisition and downstream API calls to a combined 1,000 requests per second by default. Excess requests return HTTP 429. Configure these limits with `Sidecar:TokenCacheSizeLimitBytes` and `Sidecar:TokenAcquisitionPermitLimit`. See [#4189](https://github.com/AzureAD/microsoft-identity-web/pull/4189).
 - Outside Development, accept only `127.0.0.1` and `::1` as loopback callers after normalizing IPv4-mapped addresses. `/healthz` remains exempt. See [#4184](https://github.com/AzureAD/microsoft-identity-web/pull/4184).
