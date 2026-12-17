@@ -1,1 +1,5 @@
 #nullable enable
+Microsoft.Identity.Web.HttpResponseAuthenticationInfo
+Microsoft.Identity.Web.HttpResponseAuthenticationInfo.MtlsCertificateThumbprint256.get -> string!
+Microsoft.Identity.Web.HttpResponseMessageAuthenticationExtensions
+static Microsoft.Identity.Web.HttpResponseMessageAuthenticationExtensions.GetIdWebAuthenticationInfo(this System.Net.Http.HttpResponseMessage! response) -> Microsoft.Identity.Web.HttpResponseAuthenticationInfo?

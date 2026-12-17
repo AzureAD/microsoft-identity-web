@@ -125,6 +125,19 @@ response.EnsureSuccessStatusCode();
 
 If you supply your own `IMsalHttpClientFactory`, implement `IMsalMtlsHttpClientFactory` so `IDownstreamApi` uses the matching certificate. The default certificate-aware client buffers responses up to 1 MiB; for larger responses, set `MaxResponseContentBufferSize` on the client returned by your certificate-aware factory.
 
+### Inspect the certificate for a message-handler response
+
+Use `GetIdWebAuthenticationInfo()` to inspect the mTLS certificate configured by `MicrosoftIdentityMessageHandler` for a response:
+
+```csharp
+using Microsoft.Identity.Web;
+
+using var response = await httpClient.GetAsync("https://api.contoso.com/data");
+string? thumbprint = response.GetIdWebAuthenticationInfo()?.MtlsCertificateThumbprint256;
+```
+
+The thumbprint is SHA-256 in uppercase hexadecimal. `GetIdWebAuthenticationInfo()` returns `null` when no authentication metadata was recorded.
+
 ### API Server Configuration
 
 The downstream API must validate both the token and the certificate binding. Here's a complete example:
