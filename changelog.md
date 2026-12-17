@@ -1,3 +1,28 @@
+## 4.20.0
+
+### Bug fixes
+- Web APIs now enforce the default scope or role check when JWT bearer events are resolved through dependency injection (`JwtBearerOptions.EventsType`). APIs that use ACLs instead must explicitly set `AllowWebApiToBeAuthorizedByACL` to `true`. See [#4174](https://github.com/AzureAD/microsoft-identity-web/pull/4174).
+- `IDownstreamApi` and `MicrosoftIdentityMessageHandler` now use the binding certificate returned by `IAuthorizationHeaderProvider2` for custom protocols, including when the certificate changes after a claims challenge. See [#4133](https://github.com/AzureAD/microsoft-identity-web/pull/4133).
+- Preserve caller-supplied in-memory certificates during authentication recovery so subsequent token requests can reuse them. See [#4153](https://github.com/AzureAD/microsoft-identity-web/pull/4153).
+- Return Blazor users to the original page and query string after consent instead of redirecting them to the application root. See [#4143](https://github.com/AzureAD/microsoft-identity-web/pull/4143).
+
+### Token validation and caching
+- Validate the signing key's issuer in ASP.NET Core and OWIN web apps and keep token-specific audience defaults separate from shared validation settings. See [#4161](https://github.com/AzureAD/microsoft-identity-web/pull/4161).
+- Encrypted token caches now reject plaintext or undecryptable entries with `CryptographicException`. Before enabling encryption on an existing cache, clear its token entries or use a new cache namespace across all instances. See [#4161](https://github.com/AzureAD/microsoft-identity-web/pull/4161).
+
+### Entra Sidecar
+- Limit the token cache to 64 MiB and token acquisition and downstream API calls to a combined 1,000 requests per second by default. Excess requests return HTTP 429. Configure these limits with `Sidecar:TokenCacheSizeLimitBytes` and `Sidecar:TokenAcquisitionPermitLimit`. See [#4189](https://github.com/AzureAD/microsoft-identity-web/pull/4189).
+- Outside Development, accept only `127.0.0.1` and `::1` as loopback callers after normalizing IPv4-mapped addresses. `/healthz` remains exempt. See [#4184](https://github.com/AzureAD/microsoft-identity-web/pull/4184).
+- Add `linux/arm64` support alongside `linux/amd64` in the Azure Linux container image. See [#4188](https://github.com/AzureAD/microsoft-identity-web/pull/4188).
+
+### Dependency updates
+- Update `Microsoft.Identity.Client` and `Microsoft.Identity.Client.KeyAttestation` from 4.93.0 to 4.94.0 and `Microsoft.IdentityModel.*` from 8.23.0 to 8.25.0. See [#4086](https://github.com/AzureAD/microsoft-identity-web/pull/4086) and [#4167](https://github.com/AzureAD/microsoft-identity-web/pull/4167).
+- Update `Microsoft.Bcl.Cryptography` and `System.Formats.Asn1` to 10.0.16. See [#4178](https://github.com/AzureAD/microsoft-identity-web/pull/4178) and [#4086](https://github.com/AzureAD/microsoft-identity-web/pull/4086).
+- On .NET 10 only, raise the minimum versions of `Azure.Identity` to 1.21.0 and `Microsoft.Extensions.Logging.Abstractions` to 10.0.3 to avoid duplicate credential types with newer Azure SDKs. See [#4154](https://github.com/AzureAD/microsoft-identity-web/pull/4154).
+
+### Source-only additions
+- Extend the Native AOT project with configuration and logging, client credentials, on-behalf-of (OBO) flows, and mTLS proof of possession. The project does not ship as a NuGet package. See [#4159](https://github.com/AzureAD/microsoft-identity-web/pull/4159), [#4169](https://github.com/AzureAD/microsoft-identity-web/pull/4169), and [#4170](https://github.com/AzureAD/microsoft-identity-web/pull/4170).
+
 ## 4.19.0
 
 ### Bug fixes
