@@ -84,6 +84,68 @@ namespace Microsoft.Identity.Web
             return services;
         }
 
+        /// <summary>
+        /// Adds named downstream APIs whose options are configured in code.
+        /// </summary>
+        /// <param name="services">services.</param>
+        /// <param name="downstreamApisOptions">Downstream API options, keyed by service name.
+        /// The key is the name used when calling the service from controller/pages.</param>
+        /// <returns>The builder for chaining.</returns>
+        /// <remarks>
+        /// Each entry is copied when this method is called, so later changes to the dictionary
+        /// or to the options instances it contains do not affect the registered options.
+        /// </remarks>
+        public static IServiceCollection AddDownstreamApis(
+            this IServiceCollection services,
+            IDictionary<string, DownstreamApiOptions> downstreamApisOptions)
+        {
+            _ = Throws.IfNull(services);
+            _ = Throws.IfNull(downstreamApisOptions);
+
+            foreach (KeyValuePair<string, DownstreamApiOptions> entry in downstreamApisOptions)
+            {
+                if (entry.Value is null)
+                {
+                    throw new ArgumentException(
+                        $"The options for downstream API '{entry.Key}' must not be null.",
+                        nameof(downstreamApisOptions));
+                }
+
+                DownstreamApiOptions snapshot = new DownstreamApiOptions(entry.Value);
+                CopyMutableState(entry.Value, snapshot);
+                services.Configure<DownstreamApiOptions>(entry.Key, options => CopyOptions(snapshot, options));
+            }
+
+            RegisterDownstreamApi(services);
+            return services;
+        }
+
+        private static void CopyOptions(DownstreamApiOptions source, DownstreamApiOptions target)
+        {
+            target.BaseUrl = source.BaseUrl;
+            target.RelativePath = source.RelativePath;
+            target.HttpMethod = source.HttpMethod;
+            target.CustomizeHttpRequestMessage = source.CustomizeHttpRequestMessage;
+            target.OnBeforeAuthHeaderCreation = source.OnBeforeAuthHeaderCreation;
+            target.OnAfterAuthHeaderCreation = source.OnAfterAuthHeaderCreation;
+            target.ProtocolScheme = source.ProtocolScheme;
+            target.RequestAppToken = source.RequestAppToken;
+            target.Serializer = source.Serializer;
+            target.Deserializer = source.Deserializer;
+            target.AcceptHeader = source.AcceptHeader;
+            target.ContentType = source.ContentType;
+            CopyMutableState(source, target);
+        }
+
+        private static void CopyMutableState(DownstreamApiOptions source, DownstreamApiOptions target)
+        {
+            target.AcquireTokenOptions = source.AcquireTokenOptions.Clone();
+            OptionsDictionaryCloner.Copy(source.AcquireTokenOptions, target.AcquireTokenOptions);
+            target.ExtraHeaderParameters = OptionsDictionaryCloner.Clone(source.ExtraHeaderParameters);
+            target.ExtraQueryParameters = OptionsDictionaryCloner.Clone(source.ExtraQueryParameters);
+            target.Scopes = source.Scopes?.ToArray();
+        }
+
         internal /* for unit tests*/ static void RegisterDownstreamApi(IServiceCollection services)
         {
             ServiceDescriptor? tokenAcquisitionService = services.FirstOrDefault(s => s.ServiceType == typeof(ITokenAcquisition));

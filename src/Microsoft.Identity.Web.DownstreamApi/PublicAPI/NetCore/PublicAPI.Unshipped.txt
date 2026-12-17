@@ -1,1 +1,2 @@
 #nullable enable
+static Microsoft.Identity.Web.DownstreamApiExtensions.AddDownstreamApis(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Collections.Generic.IDictionary<string!, Microsoft.Identity.Abstractions.DownstreamApiOptions!>! downstreamApisOptions) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
