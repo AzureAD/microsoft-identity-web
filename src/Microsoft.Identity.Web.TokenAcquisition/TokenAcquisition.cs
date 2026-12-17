@@ -10,7 +10,6 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Linq;
 using System.Net.Http;
 using System.Security.Claims;
-using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
@@ -1972,8 +1971,6 @@ namespace Microsoft.Identity.Web
 
             if (builder != null)
             {
-                string assertionCachePartition = "none";
-                string subAssertionCachePartition = "none";
                 builder.WithSendX5C(mergedOptions.SendX5C);
 
                 ClaimsPrincipal? userForCcsRouting = _tokenAcquisitionHost.GetUserFromRequest();
@@ -2024,12 +2021,6 @@ namespace Microsoft.Identity.Web
                             // Check assertion and sub_assertion passed from merging extra query parameters to ensure they do not contain unsupported character(s).
                             CheckAssertionsForInjectionAttempt(assertion, subAssertion);
 
-                            using (var sha256 = SHA256.Create())
-                            {
-                                assertionCachePartition = Convert.ToBase64String(sha256.ComputeHash(Encoding.UTF8.GetBytes(assertion)));
-                                subAssertionCachePartition = Convert.ToBase64String(sha256.ComputeHash(Encoding.UTF8.GetBytes(subAssertion)));
-                            }
-
                             builder.OnBeforeTokenRequest((data) =>
                             {
                                 // Replace the assertion and adds sub_assertion with the values from the extra query parameters
@@ -2042,19 +2033,6 @@ namespace Microsoft.Identity.Web
                             // as they are already handled as body parameters.
                             dict.Remove(assertionConstant);
                             dict.Remove(subAssertionConstant);
-                        }
-                        else if (!string.IsNullOrEmpty(tokenAcquisitionOptions.LongRunningWebApiSessionKey)
-                            && mergedOptions.AgentContext == null)
-                        {
-                            // MSAL also partitions refresh tokens by cache-key query parameters.
-                            // Routing hints are per request and need not be replayed to resume a session.
-                            foreach (string routingKey in new[] { "slice", Constants.TestSlice })
-                            {
-                                if (dict.TryGetValue(routingKey, out var routingParameter))
-                                {
-                                    dict[routingKey] = (routingParameter.value, false);
-                                }
-                            }
                         }
 
                         builder.WithExtraQueryParameters(dict);
@@ -2079,10 +2057,6 @@ namespace Microsoft.Identity.Web
                         builder.WithSignedHttpRequestProofOfPossession(tokenAcquisitionOptions.PoPConfiguration);
                     }
                 }
-
-                // Apply reserved components last, including for ordinary requests, to exclude legacy entries and caller overrides.
-                builder.WithCachePartitionKey("idweb_obo_assertion_v2", assertionCachePartition, partitionRefreshToken: true);
-                builder.WithCachePartitionKey("idweb_obo_sub_assertion_v2", subAssertionCachePartition, partitionRefreshToken: true);
 
                 if (mergedOptions.AgentContext is { } agentContext)
                 {
