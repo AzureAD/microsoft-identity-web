@@ -108,6 +108,35 @@ public class DownstreamApiOptionsMergeTests
         Assert.Equal("new-claims", result.AcquireTokenOptions.Claims);
     }
 
+    [Theory]
+    [InlineData("{ \"access_token\": { \"custom\": \"value\" } }")]
+    [InlineData(null)]
+    [InlineData("")]
+    public void MergeDownstreamApiOptionsOverrides_WithClaimsFromClient_PreservesClaimsAndAppliesNonEmptyOverride(string? claimsFromClient)
+    {
+        // Arrange
+        var left = new DownstreamApiOptions
+        {
+            AcquireTokenOptions = new AcquireTokenOptions
+            {
+                Claims = "server-claims",
+                ClaimsFromClient = "original-client-claims"
+            }
+        };
+        var right = new DownstreamApiOptions
+        {
+            AcquireTokenOptions = new AcquireTokenOptions { ClaimsFromClient = claimsFromClient }
+        };
+
+        // Act
+        var result = DownstreamApiOptionsMerger.MergeOptions(left, right);
+
+        // Assert
+        Assert.Equal(string.IsNullOrEmpty(claimsFromClient) ? "original-client-claims" : claimsFromClient, result.AcquireTokenOptions.ClaimsFromClient);
+        Assert.Equal("server-claims", result.AcquireTokenOptions.Claims);
+        Assert.Equal("original-client-claims", left.AcquireTokenOptions.ClaimsFromClient);
+    }
+
     [Fact]
     public void MergeDownstreamApiOptionsOverrides_WithAuthenticationOptionsNameOverride_OverridesAuthenticationOptionsName()
     {
@@ -724,6 +753,7 @@ public class DownstreamApiOptionsMergeTests
         {
             "Tenant",
             "Claims",
+            "ClaimsFromClient",
             "AuthenticationOptionsName",
             "FmiPath",
             "LongRunningWebApiSessionKey",

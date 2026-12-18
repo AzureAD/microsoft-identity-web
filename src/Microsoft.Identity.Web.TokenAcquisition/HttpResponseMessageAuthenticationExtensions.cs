@@ -29,9 +29,10 @@ public static class HttpResponseMessageAuthenticationExtensions
     /// </exception>
     /// <remarks>
     /// <para>
-    /// Metadata is recorded by <see cref="MicrosoftIdentityMessageHandler"/> for certificate-only mTLS,
-    /// mTLS PoP, and custom protocols that supply a binding certificate, including unsuccessful HTTP responses.
-    /// After an authentication retry, the returned response identifies the certificate for the final attempt.
+    /// Metadata is recorded by <see cref="MicrosoftIdentityMessageHandler"/> when a downstream mTLS certificate
+    /// is configured or the authorization header provider supplies token-acquisition metadata, including
+    /// unsuccessful HTTP responses. After an authentication retry, the returned metadata describes the final attempt.
+    /// If multiple handlers record metadata for the same response, the first recorded information is retained.
     /// </para>
     /// <para>
     /// The returned information is local metadata, not HTTP headers, and remains available
@@ -57,6 +58,7 @@ public static class HttpResponseMessageAuthenticationExtensions
 
     internal static void SetAuthenticationInfo(HttpResponseMessage response, HttpResponseAuthenticationInfo info)
     {
-        s_authenticationInfo.Add(response, info);
+        // Preserve the inner handler's metadata when the same response passes through multiple identity handlers.
+        s_authenticationInfo.GetValue(response, _ => info);
     }
 }

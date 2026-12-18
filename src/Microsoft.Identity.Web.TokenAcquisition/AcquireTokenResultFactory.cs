@@ -53,6 +53,7 @@ namespace Microsoft.Identity.Web
                 CacheRefreshReason = (Abstractions.AcquiredTokenCacheRefreshReason)source.CacheRefreshReason,
                 CacheLevel = (Abstractions.AcquiredTokenCacheLevel)source.CacheLevel,
                 TokenEndpoint = source.TokenEndpoint,
+                CertificateThumbprint256 = result.CertificateThumbprint256,
                 DurationTotalInMs = source.DurationTotalInMs,
                 DurationInHttpInMs = source.DurationInHttpInMs,
                 DurationInCacheInMs = source.DurationInCacheInMs,
