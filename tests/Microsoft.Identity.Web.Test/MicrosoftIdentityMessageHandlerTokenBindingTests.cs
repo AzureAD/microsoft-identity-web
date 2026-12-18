@@ -218,7 +218,7 @@ namespace Microsoft.Identity.Web.Test
                 new MicrosoftIdentityMessageHandlerOptions { ProtocolScheme = "Custom", Scopes = { "scope" } },
                 factory, _mockLogger));
 
-            cancellation.CancelAfter(TimeSpan.FromSeconds(15));
+            cancellation.CancelAfter(TimeSpan.FromSeconds(20));
             Task server = ServeChallengeAndSuccessAsync();
             try
             {

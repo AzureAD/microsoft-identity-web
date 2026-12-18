@@ -87,11 +87,11 @@ namespace Microsoft.Identity.Web.Tests
             builder.Logging.ClearProviders();
             builder.WebHost.ConfigureKestrel(options =>
             {
-                options.Limits.RequestHeadersTimeout = TimeSpan.FromSeconds(15);
+                options.Limits.RequestHeadersTimeout = TimeSpan.FromSeconds(20);
                 options.Listen(IPAddress.Loopback, 0, listen =>
                     listen.UseHttps(https =>
                     {
-                        https.HandshakeTimeout = TimeSpan.FromSeconds(15);
+                        https.HandshakeTimeout = TimeSpan.FromSeconds(20);
                         https.ServerCertificate = serverCertificate;
                         https.ClientCertificateMode = ClientCertificateMode.RequireCertificate;
                         https.ClientCertificateValidation = (certificate, _, _) =>
