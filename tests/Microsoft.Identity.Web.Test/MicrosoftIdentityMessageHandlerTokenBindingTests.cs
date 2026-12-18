@@ -64,6 +64,57 @@ namespace Microsoft.Identity.Web.Test
         }
 
         [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void SetAuthenticationInfo_RepeatedRegistration_PreservesFirstInformation(bool sameInstance)
+        {
+            // Arrange
+            using var response = new HttpResponseMessage(HttpStatusCode.OK);
+            var first = new HttpResponseAuthenticationInfo(null, new TokenAcquisitionMetadata());
+            var second = sameInstance ? first : new HttpResponseAuthenticationInfo(null, new TokenAcquisitionMetadata());
+
+            // Act
+            HttpResponseMessageAuthenticationExtensions.SetAuthenticationInfo(response, first);
+            HttpResponseMessageAuthenticationExtensions.SetAuthenticationInfo(response, second);
+
+            // Assert
+            Assert.Same(first, response.GetIdWebAuthenticationInfo());
+        }
+
+        [Fact]
+        public async Task SendAsync_NestedBearerHandlers_PreservesInnerHandlerMetadata()
+        {
+            // Arrange
+            var outerMetadata = new TokenAcquisitionMetadata { DurationTotalInMs = 1 };
+            var innerMetadata = new TokenAcquisitionMetadata { DurationTotalInMs = 2 };
+            var provider = Substitute.For<IAuthorizationHeaderProvider2>();
+            provider.CreateAuthorizationHeaderInformationAsync(
+                Arg.Any<IEnumerable<string>>(), Arg.Any<AuthorizationHeaderProviderOptions>(),
+                Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>())
+                .Returns(
+                    new OperationResult<AuthorizationHeaderInformation, AuthorizationHeaderError>(
+                        new AuthorizationHeaderInformation { AuthorizationHeaderValue = "Bearer outer", Metadata = outerMetadata }),
+                    new OperationResult<AuthorizationHeaderInformation, AuthorizationHeaderError>(
+                        new AuthorizationHeaderInformation { AuthorizationHeaderValue = "Bearer inner", Metadata = innerMetadata }));
+            var options = new MicrosoftIdentityMessageHandlerOptions { Scopes = { "scope" } };
+            var factory = Substitute.For<IMsalMtlsHttpClientFactory>();
+            using var client = new HttpClient(new MicrosoftIdentityMessageHandler(provider, options, factory, _mockLogger)
+            {
+                InnerHandler = new MicrosoftIdentityMessageHandler(provider, options, factory, _mockLogger)
+                {
+                    InnerHandler = new CapturingTestHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)),
+                },
+            });
+
+            // Act
+            using var response = await client.GetAsync("https://api.example.com/data");
+
+            // Assert
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Same(innerMetadata, response.GetIdWebAuthenticationInfo()?.TokenAcquisitionMetadata);
+        }
+
+        [Theory]
         [InlineData(false, false, false)]
         [InlineData(false, false, true)]
         [InlineData(false, true, false)]
