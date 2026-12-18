@@ -116,7 +116,9 @@ namespace Microsoft.Identity.Web.Test
                 {
                     Instance = authorityInstance + "/tfp/",
                     ClientId = TC.ConfidentialClientId,
+#pragma warning disable CS0618 // Intentionally exercise legacy MSAL options.
                     ClientSecret = TC.ClientSecret,
+#pragma warning restore CS0618
                 });
             }
             else
@@ -125,7 +127,9 @@ namespace Microsoft.Identity.Web.Test
                 {
                     Instance = authorityInstance,
                     ClientId = TC.ConfidentialClientId,
+#pragma warning disable CS0618 // Intentionally exercise legacy MSAL options.
                     ClientSecret = TC.ClientSecret,
+#pragma warning restore CS0618
                 });
             }
 
@@ -165,7 +169,9 @@ namespace Microsoft.Identity.Web.Test
             {
                 Instance = TC.AadInstance,
                 RedirectUri = redirectUri,
+#pragma warning disable CS0618 // Intentionally exercise legacy MSAL options.
                 ClientSecret = TC.ClientSecret,
+#pragma warning restore CS0618
             });
 
             BuildTheRequiredServices();
@@ -200,7 +206,9 @@ namespace Microsoft.Identity.Web.Test
             _applicationOptionsMonitor = new TestOptionsMonitor<ConfidentialClientApplicationOptions>(new ConfidentialClientApplicationOptions
             {
                 Instance = TC.AadInstance,
+#pragma warning disable CS0618 // Intentionally exercise legacy MSAL options.
                 ClientSecret = TC.ClientSecret,
+#pragma warning restore CS0618
             });
 
             // Configure the background (proactive) token-refresh completion callback. The CCA build path
@@ -233,7 +241,9 @@ namespace Microsoft.Identity.Web.Test
             {
                 Instance = TC.AadInstance,
                 RedirectUri = "http://localhost:1729/",
+#pragma warning disable CS0618 // Intentionally exercise legacy MSAL options.
                 ClientSecret = TC.ClientSecret,
+#pragma warning restore CS0618
             });
 
             BuildTheRequiredServices();
@@ -281,7 +291,9 @@ namespace Microsoft.Identity.Web.Test
             {
                 Instance = TC.AadInstance,
                 RedirectUri = "http://localhost:1729/",
+#pragma warning disable CS0618 // Intentionally exercise legacy MSAL options.
                 ClientSecret = TC.ClientSecret,
+#pragma warning restore CS0618
             });
 
             BuildTheRequiredServices();
@@ -325,7 +337,9 @@ namespace Microsoft.Identity.Web.Test
             {
                 Instance = TC.AadInstance,
                 RedirectUri = "http://localhost:1729/",
+#pragma warning disable CS0618 // Intentionally exercise legacy MSAL options.
                 ClientSecret = TC.ClientSecret,
+#pragma warning restore CS0618
             });
 
             BuildTheRequiredServices();
@@ -545,7 +559,9 @@ namespace Microsoft.Identity.Web.Test
             _applicationOptionsMonitor = new TestOptionsMonitor<ConfidentialClientApplicationOptions>(new ConfidentialClientApplicationOptions
             {
                 Instance = TC.AadInstance,
+#pragma warning disable CS0618 // Intentionally exercise legacy MSAL options.
                 ClientSecret = TC.ClientSecret,
+#pragma warning restore CS0618
             });
 
             BuildTheRequiredServices();
@@ -879,7 +895,9 @@ namespace Microsoft.Identity.Web.Test
             {
                 Instance = instance,
                 ClientId = clientId,
+#pragma warning disable CS0618 // Intentionally exercise legacy MSAL options.
                 ClientSecret = "ignored"
+#pragma warning restore CS0618
             });
 
             var customClaims = new Dictionary<string, string>
@@ -967,7 +985,9 @@ namespace Microsoft.Identity.Web.Test
             {
                 Instance = instance,
                 ClientId = clientId,
+#pragma warning disable CS0618 // Intentionally exercise legacy MSAL options.
                 ClientSecret = "ignored"
+#pragma warning restore CS0618
             });
             var customClaims = new Dictionary<string, string>
             {
@@ -1032,7 +1052,9 @@ namespace Microsoft.Identity.Web.Test
             {
                 Instance = instance,
                 ClientId = clientId,
+#pragma warning disable CS0618 // Intentionally exercise legacy MSAL options.
                 ClientSecret = "ignored"
+#pragma warning restore CS0618
             });
             var customClaims = new Dictionary<string, string> { { "claimX", "claimXValue" } };
             var tokenAcquisitionOptions = new TokenAcquisitionOptions
@@ -1101,7 +1123,9 @@ namespace Microsoft.Identity.Web.Test
             {
                 Instance = instance,
                 ClientId = clientId,
+#pragma warning disable CS0618 // Intentionally exercise legacy MSAL options.
                 ClientSecret = "ignored"
+#pragma warning restore CS0618
             });
             var initialClaims = new Dictionary<string, string> { { "c1", "v1" } };
             var initialOptions = new TokenAcquisitionOptions

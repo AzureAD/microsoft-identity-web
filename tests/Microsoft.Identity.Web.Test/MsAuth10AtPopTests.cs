@@ -104,7 +104,9 @@ namespace Microsoft.Identity.Web.Test
         {
             var builder = ConfidentialClientApplicationBuilder.Create(TestConstants.ClientId);
             builder.WithExperimentalFeatures();
+#pragma warning disable CS0618 // Intentionally retain the secret-based test credential.
             builder.WithClientSecret(TestConstants.ClientSecret);
+#pragma warning restore CS0618
             return builder.Build();
         }
     }

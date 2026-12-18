@@ -397,10 +397,12 @@ namespace Microsoft.Identity.Web
                 mergedOptions.ClientName = confidentialClientApplicationOptions.ClientName;
             }
 
+#pragma warning disable CS0618 // Preserve the legacy MSAL options configuration path.
             if (string.IsNullOrEmpty(mergedOptions.ClientSecret) && !string.IsNullOrEmpty(confidentialClientApplicationOptions.ClientSecret))
             {
                 mergedOptions.ClientSecret = confidentialClientApplicationOptions.ClientSecret;
             }
+#pragma warning restore CS0618
 
             if (string.IsNullOrEmpty(mergedOptions.ClientVersion) && !string.IsNullOrEmpty(confidentialClientApplicationOptions.ClientVersion))
             {
@@ -452,10 +454,12 @@ namespace Microsoft.Identity.Web
                 confidentialClientApplicationOptions.ClientName = mergedOptions.ClientName;
             }
 
+#pragma warning disable CS0618 // Preserve the legacy MSAL options configuration path.
             if (string.IsNullOrEmpty(confidentialClientApplicationOptions.ClientSecret) && !string.IsNullOrEmpty(mergedOptions.ClientSecret))
             {
                 confidentialClientApplicationOptions.ClientSecret = mergedOptions.ClientSecret;
             }
+#pragma warning restore CS0618
 
             if (string.IsNullOrEmpty(confidentialClientApplicationOptions.ClientVersion) && !string.IsNullOrEmpty(mergedOptions.ClientVersion))
             {

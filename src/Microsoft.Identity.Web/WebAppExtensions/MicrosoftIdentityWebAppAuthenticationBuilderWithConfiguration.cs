@@ -54,7 +54,9 @@ namespace Microsoft.Identity.Web
                     if (AppServicesAuthenticationInformation.IsAppServicesAadAuthenticationEnabled)
                     {
                         options.ClientId = AppServicesAuthenticationInformation.ClientId;
+#pragma warning disable CS0618 // App Service supplies this credential; preserve existing Easy Auth configuration.
                         options.ClientSecret = AppServicesAuthenticationInformation.ClientSecret;
+#pragma warning restore CS0618
                         options.Instance = AppServicesAuthenticationInformation.Issuer;
                     }
                 },
