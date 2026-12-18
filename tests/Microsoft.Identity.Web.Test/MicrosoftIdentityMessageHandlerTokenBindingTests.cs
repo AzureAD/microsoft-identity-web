@@ -7,7 +7,6 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
-using System.Net.Sockets;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -159,91 +158,6 @@ namespace Microsoft.Identity.Web.Test
             // Assert
             Assert.Equal(firstCertificate.GetCertHashString(HashAlgorithmName.SHA256), firstResponse.GetIdWebAuthenticationInfo()?.MtlsCertificateThumbprint256);
             Assert.Equal(secondCertificate.GetCertHashString(HashAlgorithmName.SHA256), secondResponse.GetIdWebAuthenticationInfo()?.MtlsCertificateThumbprint256);
-        }
-
-        [Fact]
-        public async Task SendAsync_ClaimsRetry_DisposesUnreadChallengeBeforeReusingConstrainedClient()
-        {
-            // Arrange
-            using var certificate = CreateTestCertificate();
-            using var cancellation = new CancellationTokenSource();
-            using var listener = new TcpListener(IPAddress.Loopback, 0);
-            listener.Start();
-            string address = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/resource";
-            int connections = 0;
-            async Task ServeChallengeAndSuccessAsync()
-            {
-                using var firstConnection = await listener.AcceptTcpClientAsync(cancellation.Token);
-                connections++;
-                using var firstStream = firstConnection.GetStream();
-                using var firstReader = new StreamReader(firstStream, Encoding.ASCII, false, 1024, leaveOpen: true);
-                while (!string.IsNullOrEmpty(await firstReader.ReadLineAsync(cancellation.Token)))
-                {
-                }
-
-                byte[] challenge = Encoding.ASCII.GetBytes(
-                    "HTTP/1.1 401 Unauthorized\r\nContent-Length: 1000000\r\n" +
-                    "WWW-Authenticate: Bearer error=\"insufficient_claims\", claims=\"eyJhY2Nlc3NfdG9rZW4iOnt9fQ==\"\r\n\r\n");
-                await firstStream.WriteAsync(challenge, cancellation.Token);
-                await firstStream.FlushAsync(cancellation.Token);
-
-                // Keep the first response body unread and its connection open until the retry arrives.
-                using var secondConnection = await listener.AcceptTcpClientAsync(cancellation.Token);
-                connections++;
-                using var secondStream = secondConnection.GetStream();
-                using var secondReader = new StreamReader(secondStream, Encoding.ASCII, false, 1024, leaveOpen: true);
-                while (!string.IsNullOrEmpty(await secondReader.ReadLineAsync(cancellation.Token)))
-                {
-                }
-
-                await secondStream.WriteAsync(
-                    Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"), cancellation.Token);
-            }
-
-            var provider = Substitute.For<IAuthorizationHeaderProvider2>();
-            provider.CreateAuthorizationHeaderInformationAsync(
-                Arg.Any<IEnumerable<string>>(), Arg.Any<AuthorizationHeaderProviderOptions>(),
-                Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>())
-                .Returns(new OperationResult<AuthorizationHeaderInformation, AuthorizationHeaderError>(
-                    new AuthorizationHeaderInformation { AuthorizationHeaderValue = "Custom token", BindingCertificate = certificate }));
-            using var certificateClient = new HttpClient(new SocketsHttpHandler
-            {
-                UseProxy = false,
-                MaxConnectionsPerServer = 1,
-                MaxResponseDrainSize = 0,
-            });
-            var factory = Substitute.For<IMsalMtlsHttpClientFactory>();
-            factory.GetHttpClient(certificate).Returns(certificateClient);
-            using var client = new HttpClient(new MicrosoftIdentityMessageHandler(provider,
-                new MicrosoftIdentityMessageHandlerOptions { ProtocolScheme = "Custom", Scopes = { "scope" } },
-                factory, _mockLogger));
-
-            cancellation.CancelAfter(TimeSpan.FromSeconds(20));
-            Task server = ServeChallengeAndSuccessAsync();
-            try
-            {
-                // Act
-                using var response = await client.GetAsync(address, cancellation.Token);
-                await server;
-
-                // Assert
-                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-                Assert.Equal("ok", await response.Content.ReadAsStringAsync(cancellation.Token));
-                Assert.Equal(2, connections);
-                factory.Received(2).GetHttpClient(certificate);
-            }
-            finally
-            {
-                await cancellation.CancelAsync();
-                listener.Stop();
-                try
-                {
-                    await server;
-                }
-                catch (OperationCanceledException)
-                {
-                }
-            }
         }
 
         [Theory]

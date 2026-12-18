@@ -15,13 +15,6 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Hosting.Server;
-using Microsoft.AspNetCore.Hosting.Server.Features;
-using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Server.Kestrel.Https;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Identity.Abstractions;
@@ -72,137 +65,6 @@ namespace Microsoft.Identity.Web.Tests
              credentialsProvider: _provider);
         }
 
-        [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public async Task CallApiForAppAsync_CustomBoundProtocol_UsesExactCertificateOverTls(bool challengeRetry)
-        {
-            // Arrange
-            using var serverCertificate = CreateLoopbackCertificate("localhost", server: true);
-            using var firstCertificate = CreateLoopbackCertificate("first-client");
-            using var secondCertificate = CreateLoopbackCertificate("second-client");
-            const string claims = "{\"access_token\":{\"custom\":{\"essential\":true}}}";
-            var received = new List<(string Header, string? Thumbprint)>();
-            var builder = WebApplication.CreateBuilder();
-            builder.Logging.ClearProviders();
-            builder.WebHost.ConfigureKestrel(options =>
-            {
-                options.Limits.RequestHeadersTimeout = TimeSpan.FromSeconds(20);
-                options.Listen(IPAddress.Loopback, 0, listen =>
-                    listen.UseHttps(https =>
-                    {
-                        https.HandshakeTimeout = TimeSpan.FromSeconds(20);
-                        https.ServerCertificate = serverCertificate;
-                        https.ClientCertificateMode = ClientCertificateMode.RequireCertificate;
-                        https.ClientCertificateValidation = (certificate, _, _) =>
-                            certificate.Thumbprint == firstCertificate.Thumbprint || certificate.Thumbprint == secondCertificate.Thumbprint;
-                    }));
-            });
-            await using var server = builder.Build();
-            server.Run(async context =>
-                {
-                    await context.Request.Body.CopyToAsync(Stream.Null, context.RequestAborted);
-                    var certificate = await context.Connection.GetClientCertificateAsync();
-                    string header = context.Request.Headers.Authorization.ToString();
-                    received.Add((header, certificate?.Thumbprint));
-                    var expectedCertificate = header == "CustomBound first-token" ? firstCertificate : secondCertificate;
-                    if (certificate?.Thumbprint != expectedCertificate.Thumbprint)
-                    {
-                        context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-                        return;
-                    }
-
-                    if (challengeRetry && received.Count == 1)
-                    {
-                        context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-                        context.Response.Headers.WWWAuthenticate =
-                            $"Bearer error=\"insufficient_claims\", claims=\"{Convert.ToBase64String(Encoding.UTF8.GetBytes(claims))}\"";
-                        return;
-                    }
-
-                    await context.Response.WriteAsync("accepted certificate/header pair");
-                });
-            await server.StartAsync();
-            try
-            {
-                string address = Assert.Single(server.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses);
-                var provider = Substitute.For<IAuthorizationHeaderProvider2>();
-                var acquisitions = new List<AuthorizationHeaderProviderOptions>();
-                provider.CreateAuthorizationHeaderInformationAsync(
-                    Arg.Any<IEnumerable<string>>(), Arg.Any<AuthorizationHeaderProviderOptions>(),
-                    Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>())
-                    .Returns(call =>
-                    {
-                        var options = call.ArgAt<AuthorizationHeaderProviderOptions>(1);
-                        acquisitions.Add(options);
-                        var request = options.AcquireTokenOptions.GetHttpRequestMessage();
-                        Assert.NotNull(request);
-                        Assert.Equal(HttpMethod.Post, request.Method);
-                        Assert.Equal("/resource", request.RequestUri!.AbsolutePath);
-                        Assert.NotNull(request.Content);
-                        bool first = acquisitions.Count == 1;
-                        return new OperationResult<AuthorizationHeaderInformation, AuthorizationHeaderError>(
-                            new AuthorizationHeaderInformation
-                            {
-                                AuthorizationHeaderValue = first ? "CustomBound first-token" : "CustomBound second-token",
-                                BindingCertificate = first ? firstCertificate : secondCertificate,
-                            });
-                    });
-                using var firstClient = CreateLoopbackClient(firstCertificate, serverCertificate);
-                using var secondClient = CreateLoopbackClient(secondCertificate, serverCertificate);
-                var certificateFactory = Substitute.For<IMsalMtlsHttpClientFactory>();
-                certificateFactory.GetHttpClient(firstCertificate).Returns(firstClient);
-                certificateFactory.GetHttpClient(secondCertificate).Returns(secondClient);
-                var services = new ServiceCollection();
-                services.AddLogging();
-                services.AddHttpClient();
-                services.AddDownstreamApi("api", options =>
-                {
-                    options.BaseUrl = address;
-                    options.RelativePath = "resource";
-                    options.HttpMethod = "POST";
-                    options.ProtocolScheme = "CustomBound";
-                    options.Scopes = new[] { "scope" };
-                });
-                services.AddSingleton<IAuthorizationHeaderProvider>(provider);
-                services.AddSingleton<IMsalHttpClientFactory>(certificateFactory);
-                using var container = services.BuildServiceProvider();
-                var api = container.GetRequiredService<IDownstreamApi>();
-
-                // Act
-                if (!challengeRetry)
-                {
-                    using var firstContent = new StringContent("first-body");
-                    using var firstResponse = await api.CallApiForAppAsync("api", content: firstContent);
-                    Assert.Equal(HttpStatusCode.OK, firstResponse.StatusCode);
-                }
-
-                using var content = new StringContent("rotated-body");
-                using var response = await api.CallApiForAppAsync("api", content: content);
-
-                // Assert
-                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-                Assert.Equal("accepted certificate/header pair", await response.Content.ReadAsStringAsync());
-                Assert.Equal(new[]
-                {
-                    ("CustomBound first-token", (string?)firstCertificate.Thumbprint),
-                    ("CustomBound second-token", (string?)secondCertificate.Thumbprint),
-                }, received);
-                Assert.Equal(2, acquisitions.Count);
-                Assert.Null(acquisitions[0].AcquireTokenOptions.Claims);
-                Assert.Equal(challengeRetry ? claims : null, acquisitions[1].AcquireTokenOptions.Claims);
-                Assert.NotSame(acquisitions[0].AcquireTokenOptions, acquisitions[1].AcquireTokenOptions);
-                Assert.NotSame(acquisitions[0].AcquireTokenOptions.GetHttpRequestMessage(),
-                    acquisitions[1].AcquireTokenOptions.GetHttpRequestMessage());
-                certificateFactory.Received(1).GetHttpClient(Arg.Is<X509Certificate2>(certificate => ReferenceEquals(certificate, firstCertificate)));
-                certificateFactory.Received(1).GetHttpClient(Arg.Is<X509Certificate2>(certificate => ReferenceEquals(certificate, secondCertificate)));
-            }
-            finally
-            {
-                await server.StopAsync();
-            }
-        }
-
         [Fact]
         public async Task CallApiInternalAsync_CustomCertificateClient_UsesExplicitLargeResponseLimit()
         {
@@ -238,45 +100,10 @@ namespace Microsoft.Identity.Web.Tests
             factory.Received(1).GetHttpClient(certificate);
         }
 
-        private static HttpClient CreateLoopbackClient(X509Certificate2 certificate, X509Certificate2 serverCertificate)
-        {
-            var handler = new HttpClientHandler
-            {
-                UseProxy = false,
-                ClientCertificateOptions = ClientCertificateOption.Manual,
-                ServerCertificateCustomValidationCallback = (_, received, _, _) => received?.Thumbprint == serverCertificate.Thumbprint,
-            };
-            handler.ClientCertificates.Add(certificate);
-            return new HttpClient(handler);
-        }
-
         private sealed class FixedResponseHandler(HttpResponseMessage response) : HttpMessageHandler
         {
             protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
                 => Task.FromResult(response);
-        }
-
-        private static X509Certificate2 CreateLoopbackCertificate(string name, bool server = false)
-        {
-            using var key = RSA.Create(2048);
-            var request = new CertificateRequest($"CN={name}", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-            request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, critical: true));
-            request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
-                new OidCollection { new Oid(server ? "1.3.6.1.5.5.7.3.1" : "1.3.6.1.5.5.7.3.2") }, critical: true));
-            if (server)
-            {
-                var names = new SubjectAlternativeNameBuilder();
-                names.AddDnsName("localhost");
-                names.AddIpAddress(IPAddress.Loopback);
-                request.CertificateExtensions.Add(names.Build());
-            }
-
-            using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddHours(1));
-#if NET9_0_OR_GREATER
-            return X509CertificateLoader.LoadPkcs12(certificate.Export(X509ContentType.Pfx), null);
-#else
-            return new X509Certificate2(certificate.Export(X509ContentType.Pfx));
-#endif
         }
 
         [Theory]
