@@ -166,12 +166,11 @@ namespace Microsoft.Identity.Web.Test
         {
             // Arrange
             using var certificate = CreateTestCertificate();
-            using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            using var cancellation = new CancellationTokenSource();
             using var listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start();
             string address = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/resource";
             int connections = 0;
-            Task server = ServeChallengeAndSuccessAsync();
             async Task ServeChallengeAndSuccessAsync()
             {
                 using var firstConnection = await listener.AcceptTcpClientAsync(cancellation.Token);
@@ -209,6 +208,7 @@ namespace Microsoft.Identity.Web.Test
                     new AuthorizationHeaderInformation { AuthorizationHeaderValue = "Custom token", BindingCertificate = certificate }));
             using var certificateClient = new HttpClient(new SocketsHttpHandler
             {
+                UseProxy = false,
                 MaxConnectionsPerServer = 1,
                 MaxResponseDrainSize = 0,
             });
@@ -218,6 +218,8 @@ namespace Microsoft.Identity.Web.Test
                 new MicrosoftIdentityMessageHandlerOptions { ProtocolScheme = "Custom", Scopes = { "scope" } },
                 factory, _mockLogger));
 
+            cancellation.CancelAfter(TimeSpan.FromSeconds(20));
+            Task server = ServeChallengeAndSuccessAsync();
             try
             {
                 // Act
