@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Net.Http;
@@ -806,10 +807,10 @@ namespace Microsoft.Identity.Web.Test
         public async Task GetOrBuildManagedIdentity_TestConcurrencyAsync(string? clientId)
         {
             // Arrange
-            const int workerCount = 32;
-            var timeout = TimeSpan.FromSeconds(20);
-            using var start = new Barrier(workerCount);
-            var workers = new Task<IManagedIdentityApplication>[workerCount];
+            const int maxThreads = 32;
+            ConcurrentBag<IManagedIdentityApplication> appsBag = [];
+            CountdownEvent taskStartGate = new(maxThreads);
+            CountdownEvent threadsDone = new(maxThreads);
             ManagedIdentityOptions managedIdentityOptions = new()
             {
                 UserAssignedClientId = clientId
@@ -819,25 +820,38 @@ namespace Microsoft.Identity.Web.Test
             InitializeTokenAcquisitionObjects();
 
             // Act
-            // Dedicated workers can all reach the barrier even on a constrained thread pool.
-            for (int i = 0; i < workerCount; i++)
+            for (int i = 0; i < maxThreads; i++)
             {
-                workers[i] = Task.Factory.StartNew(() =>
+#pragma warning disable VSTHRD101 // Avoid unsupported async delegates
+                Thread thread = new(async () =>
                 {
-                    if (!start.SignalAndWait(timeout))
+                    try
                     {
-                        throw new TimeoutException("Managed identity workers did not reach the start barrier.");
-                    }
+                        // Signal that the thread is ready to start and wait for the other threads to be ready.
+                        taskStartGate.Signal();
+                        taskStartGate.Wait();
 
-                    return _tokenAcquisition.GetOrBuildManagedIdentityApplicationAsync(mergedOptions, managedIdentityOptions);
-                }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap();
+                        // Add the application to the bag
+                        appsBag.Add(await _tokenAcquisition.GetOrBuildManagedIdentityApplicationAsync(mergedOptions, managedIdentityOptions));
+                    }
+                    finally
+                    {
+                        // No matter what happens, signal that the thread is done so the test doesn't get stuck.
+                        threadsDone.Signal();
+                    }
+                });
+#pragma warning restore VSTHRD101 // Avoid unsupported async delegates
+                thread.Start();
             }
-            var apps = await Task.WhenAll(workers).WaitAsync(timeout);
-            var testApp = await _tokenAcquisition.GetOrBuildManagedIdentityApplicationAsync(mergedOptions, managedIdentityOptions)
-                .WaitAsync(timeout);
+            threadsDone.Wait();
+            var testApp = await _tokenAcquisition.GetOrBuildManagedIdentityApplicationAsync(mergedOptions, managedIdentityOptions);
 
             // Assert
-            Assert.All(apps, app => Assert.Same(testApp, app));
+            Assert.True(appsBag.Count == maxThreads, "Not all threads put objects in the concurrent bag");
+            foreach (IManagedIdentityApplication app in appsBag)
+            {
+                Assert.Same(testApp, app);
+            }
         }
 
         [Fact]
