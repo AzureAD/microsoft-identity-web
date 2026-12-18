@@ -97,12 +97,15 @@ namespace WebAppUiTests
         /// <param name="output">The writer for output to the test's console.</param>
         public static async Task EnterPassword_MicrosoftIdFlow_ValidPasswordAsync(IPage page, string password, string staySignedInText, ITestOutputHelper? output = null)
         {
-            // If using an account that has other non-password validation options, the below code should be uncommented
-            /* WriteLine(output, "Selecting \"Password\" as authentication method");
-            await page.GetByRole(AriaRole.Button, new() { Name = TestConstants.PasswordText }).ClickAsync();*/
+            ILocator passwordInputLocator = page.Locator("input[type=password]:visible");
+            ILocator passwordMethod = page.GetByRole(AriaRole.Button, new() { Name = TestConstants.PasswordText, Exact = true });
+            await passwordInputLocator.Or(passwordMethod).First.WaitForAsync();
+            if (!await passwordInputLocator.IsVisibleAsync())
+            {
+                await passwordMethod.ClickAsync();
+            }
 
             WriteLine(output, "Logging in ... entering and submitting password.");
-            ILocator passwordInputLocator = page.GetByPlaceholder(TestConstants.PasswordText);
             await FillEntryBoxAsync(passwordInputLocator, password);
 
             WriteLine(output, $"Logging in ... Clicking {staySignedInText} on whether the browser should stay signed in.");
