@@ -1,5 +1,9 @@
 ## 4.20.0
 
+### New features
+- Use `response.GetIdWebAuthenticationInfo()` to inspect the SHA-256 thumbprint of the downstream mTLS certificate configured by `MicrosoftIdentityMessageHandler`. See [#4194](https://github.com/AzureAD/microsoft-identity-web/pull/4194).
+- Inspect `TokenAcquisitionMetadata` on the same response for token source, timings, and the SHA-256 thumbprint of the certificate used to acquire the token, when available. This also works for bearer tokens. After an authentication retry, the metadata describes the final attempt. See [#4199](https://github.com/AzureAD/microsoft-identity-web/pull/4199).
+
 ### Bug fixes
 - Web APIs now enforce the default scope or role check when JWT bearer events are resolved through dependency injection (`JwtBearerOptions.EventsType`). APIs that use ACLs instead must explicitly set `AllowWebApiToBeAuthorizedByACL` to `true`. See [#4174](https://github.com/AzureAD/microsoft-identity-web/pull/4174).
 - `IDownstreamApi` and `MicrosoftIdentityMessageHandler` now use the binding certificate returned by `IAuthorizationHeaderProvider2` for custom protocols, including when the certificate changes after a claims challenge. See [#4133](https://github.com/AzureAD/microsoft-identity-web/pull/4133).
@@ -12,6 +16,7 @@
 - Add `linux/arm64` support alongside `linux/amd64` in the Azure Linux container image. See [#4188](https://github.com/AzureAD/microsoft-identity-web/pull/4188).
 
 ### Dependency updates
+- Update `Microsoft.Identity.Abstractions` from 12.7.0 to 12.9.0. See [#4199](https://github.com/AzureAD/microsoft-identity-web/pull/4199).
 - Update `Microsoft.Identity.Client` and `Microsoft.Identity.Client.KeyAttestation` from 4.93.0 to 4.94.0 and `Microsoft.IdentityModel.*` from 8.23.0 to 8.25.0. See [#4086](https://github.com/AzureAD/microsoft-identity-web/pull/4086) and [#4167](https://github.com/AzureAD/microsoft-identity-web/pull/4167).
 - Update `Microsoft.Bcl.Cryptography` and `System.Formats.Asn1` to 10.0.16. See [#4178](https://github.com/AzureAD/microsoft-identity-web/pull/4178) and [#4086](https://github.com/AzureAD/microsoft-identity-web/pull/4086).
 - On .NET 10 only, raise the minimum versions of `Azure.Identity` to 1.21.0 and `Microsoft.Extensions.Logging.Abstractions` to 10.0.3 to avoid duplicate credential types with newer Azure SDKs. See [#4154](https://github.com/AzureAD/microsoft-identity-web/pull/4154).
