@@ -534,13 +534,15 @@ namespace Microsoft.Identity.Web
                 X509Certificate2? bindingCertificate,
                 CredentialSourceLoaderParameters? loaderParameters,
                 CredentialDescription? credentialDescription,
-                string? generatedSessionKey = null)
+                string? generatedSessionKey = null,
+                TokenAcquisitionMetadata? tokenAcquisitionMetadata = null)
             {
                 AuthHeader = authHeader;
                 BindingCertificate = bindingCertificate;
                 LoaderParameters = loaderParameters;
                 CredentialDescription = credentialDescription;
                 GeneratedSessionKey = generatedSessionKey;
+                TokenAcquisitionMetadata = tokenAcquisitionMetadata;
             }
 
             public string? AuthHeader { get; }
@@ -552,6 +554,8 @@ namespace Microsoft.Identity.Web
             public CredentialDescription? CredentialDescription { get; }
 
             public string? GeneratedSessionKey { get; }
+
+            public TokenAcquisitionMetadata? TokenAcquisitionMetadata { get; }
         }
 
         /// <summary>
@@ -622,7 +626,8 @@ namespace Microsoft.Identity.Web
                         bindingCertificate: headerInformation.BindingCertificate,
                         loaderParameters: null,
                         credentialDescription: null,
-                        generatedSessionKey: GetGeneratedSessionKey(allocateSessionKey, providerOptions.AcquireTokenOptions));
+                        generatedSessionKey: GetGeneratedSessionKey(allocateSessionKey, providerOptions.AcquireTokenOptions),
+                        tokenAcquisitionMetadata: headerInformation.Metadata);
                 }
 
                 // for backwards compatibility.
@@ -650,7 +655,8 @@ namespace Microsoft.Identity.Web
                         credentialDescription: null,
                         generatedSessionKey: string.IsNullOrEmpty(boundHeader) && boundCertificate is null
                             ? null
-                            : GetGeneratedSessionKey(allocateSessionKey, downstreamApiOptions.AcquireTokenOptions));
+                            : GetGeneratedSessionKey(allocateSessionKey, downstreamApiOptions.AcquireTokenOptions),
+                        tokenAcquisitionMetadata: boundResult.Result?.Metadata);
                 }
 
                 // Pure mTLS: client certificate only, no bearer header.
@@ -744,6 +750,9 @@ namespace Microsoft.Identity.Web
                     string.Join(", ", scopes));
             }
 
+            HttpResponseMessage response;
+            string? thumbprint = null;
+
             // If a binding certificate is present (mTLS PoP / mTLS), send through the mTLS HTTP client.
             // This bypasses the normal handler pipeline because the underlying HttpClientHandler
             // must be configured with the client certificate for mutual TLS authentication.
@@ -757,10 +766,10 @@ namespace Microsoft.Identity.Web
                 }
 
 #if NET5_0_OR_GREATER
-                string thumbprint = artifacts.BindingCertificate.GetCertHashString(HashAlgorithmName.SHA256);
+                thumbprint = artifacts.BindingCertificate.GetCertHashString(HashAlgorithmName.SHA256);
 #else
                 using var sha256 = SHA256.Create();
-                string thumbprint = BitConverter.ToString(sha256.ComputeHash(artifacts.BindingCertificate.RawData)).Replace("-", string.Empty);
+                thumbprint = BitConverter.ToString(sha256.ComputeHash(artifacts.BindingCertificate.RawData)).Replace("-", string.Empty);
 #endif
                 var mtlsClient = _mtlsHttpClientFactory.GetHttpClient(artifacts.BindingCertificate);
                 using var mtlsRequest = await CloneHttpRequestMessageAsync(request, cancellationToken).ConfigureAwait(false);
@@ -772,13 +781,20 @@ namespace Microsoft.Identity.Web
                     mtlsRequest.Headers.TryAddWithoutValidation("Authorization", request.Headers.GetValues("Authorization"));
                 }
 
-                var response = await mtlsClient.SendAsync(mtlsRequest, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
-                HttpResponseMessageAuthenticationExtensions.SetAuthenticationInfo(response, new HttpResponseAuthenticationInfo(thumbprint));
-                return response;
+                response = await mtlsClient.SendAsync(mtlsRequest, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                response = await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
             }
 
-            // Send the request through the normal handler pipeline.
-            return await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            if (thumbprint is not null || artifacts.TokenAcquisitionMetadata is not null)
+            {
+                HttpResponseMessageAuthenticationExtensions.SetAuthenticationInfo(
+                    response, new HttpResponseAuthenticationInfo(thumbprint, artifacts.TokenAcquisitionMetadata));
+            }
+
+            return response;
         }
 
         /// <summary>

@@ -136,7 +136,7 @@ using var response = await httpClient.GetAsync("https://api.contoso.com/data");
 string? thumbprint = response.GetIdWebAuthenticationInfo()?.MtlsCertificateThumbprint256;
 ```
 
-The thumbprint is SHA-256 in uppercase hexadecimal. `GetIdWebAuthenticationInfo()` returns `null` when no authentication metadata was recorded.
+The thumbprint is SHA-256 in uppercase hexadecimal. Use `response.GetIdWebAuthenticationInfo()?.TokenAcquisitionMetadata` for token source, timings, and other acquisition details. Its `CertificateThumbprint256` identifies the certificate used to acquire the token, not necessarily the downstream mTLS certificate, and is `null` for cache hits or when no acquisition certificate is known. `GetIdWebAuthenticationInfo()` returns `null` when no authentication metadata was recorded.
 
 ### API Server Configuration
 
