@@ -167,6 +167,31 @@ public class Program
                 // Enable the right role claim type.
                 options.TokenValidationParameters.RoleClaimType = "roles";
                 options.TokenValidationParameters.NameClaimType = "sub";
+
+                RejectConfirmationBoundTokens(options);
             });
+    }
+
+    /// <summary>
+    /// A token carrying a <c>cnf</c> (confirmation) claim is bound to a key the caller must prove possession
+    /// of (for example via the <c>PoP</c> scheme), so it is not accepted under the <c>Bearer</c> scheme.
+    /// </summary>
+    internal static void RejectConfirmationBoundTokens(JwtBearerOptions options)
+    {
+        options.Events ??= new JwtBearerEvents();
+        var existingOnTokenValidated = options.Events.OnTokenValidated;
+        options.Events.OnTokenValidated = async context =>
+        {
+            if (context.SecurityToken is JsonWebToken token && token.HasClaim(PopConstants.ConfirmationClaimType))
+            {
+                context.Fail("Tokens with a 'cnf' claim are not accepted with the Bearer scheme.");
+                return;
+            }
+
+            if (existingOnTokenValidated is not null)
+            {
+                await existingOnTokenValidated(context).ConfigureAwait(false);
+            }
+        };
     }
 }
