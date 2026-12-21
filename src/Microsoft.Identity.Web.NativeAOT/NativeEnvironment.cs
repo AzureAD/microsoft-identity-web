@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -13,6 +14,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Identity.Abstractions;
 using Microsoft.Identity.Client;
+using Microsoft.Identity.Web.Policy;
 using Microsoft.Identity.Web.TokenCacheProviders.InMemory;
 
 namespace Microsoft.Identity.Web.NativeAOT;
@@ -29,6 +31,7 @@ internal sealed class NativeEnvironment : IDisposable
         _logging = logging;
         Configuration = NativeConfigurationProvider.Parse(json);
         ServiceProvider? provider = null;
+
         try
         {
             IConfigurationSection selectedSection = Configuration.GetSection(sectionName);
@@ -38,6 +41,7 @@ internal sealed class NativeEnvironment : IDisposable
             }
 
             var applications = new Dictionary<string, IConfigurationSection>(StringComparer.Ordinal);
+
             foreach (IConfigurationSection section in Configuration.GetChildren()
                 .Where(section => section.Path.Equals(sectionName, StringComparison.OrdinalIgnoreCase)
                     || section.Key.Equals("AzureAd", StringComparison.OrdinalIgnoreCase)
@@ -66,8 +70,10 @@ internal sealed class NativeEnvironment : IDisposable
 
             var services = new ServiceCollection();
             services.AddSingleton<IConfiguration>(Configuration);
+
             services.ConfigureAll<MicrosoftIdentityApplicationOptions>(options => options.SendX5C = true);
             services.Configure<MicrosoftIdentityApplicationOptions>(selectedSection);
+
             foreach (var application in applications)
             {
                 if (application.Key != Options.DefaultName)
@@ -80,10 +86,21 @@ internal sealed class NativeEnvironment : IDisposable
             services.AddLogging(builder => builder.EnableRedaction()
                 .AddConfiguration(Configuration.GetSection("Logging"))
                 .AddProvider(new NativeSdkLoggerProvider(logging)));
+
             services.AddSingleton<IMsalHttpClientFactory, NativeMsalHttpClientFactory>();
             services.AddTokenAcquisition(isTokenAcquisitionSingleton: false);
             services.AddSingleton<ICustomSignedAssertionProvider, NativeClientAssertionProvider>();
             services.AddHttpClient();
+
+            ValidationPolicies = InboundValidationPolicy.Register(services, selectedSection, "IdWeb.Native.Bearer.");
+            foreach (InboundValidationPolicy policy in ValidationPolicies)
+            {
+                if (ApplicationNames.Contains(policy.Scheme))
+                {
+                    throw new ArgumentException("An application name conflicts with an internal validation scheme.");
+                }
+            }
+
             services.AddInMemoryTokenCaches();
             IConfigurationSection memoryCache = Configuration.GetSection("TokenCache:Memory");
             services.Configure<MsalMemoryTokenCacheOptions>(options =>
@@ -97,7 +114,9 @@ internal sealed class NativeEnvironment : IDisposable
                 options.TrackLinkedCacheEntries = memoryCache.GetValue(nameof(MemoryCacheOptions.TrackLinkedCacheEntries), options.TrackLinkedCacheEntries);
                 options.TrackStatistics = memoryCache.GetValue(nameof(MemoryCacheOptions.TrackStatistics), options.TrackStatistics);
             });
+
             services.AddDownstreamApis(Configuration.GetSection("DownstreamApis"));
+
             if (Configuration.GetSection("CloudMetadata").Exists())
             {
                 services.AddCloudMetadata(Configuration.GetSection("CloudMetadata"));
@@ -109,14 +128,29 @@ internal sealed class NativeEnvironment : IDisposable
             }
 
             provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+
             var options = provider.GetRequiredService<IOptionsMonitor<MicrosoftIdentityApplicationOptions>>();
-            ValidateApplication(options.CurrentValue, selectedSection);
+            ValidateApplication(options.CurrentValue, selectedSection, ValidationPolicies.Count != 0);
+
             foreach (var application in applications)
             {
-                ValidateApplication(options.Get(application.Key), application.Value);
+                ValidateApplication(options.Get(application.Key), application.Value,
+                    ValidationPolicies.Count != 0
+                    && application.Value.Path.Equals(selectedSection.Path, StringComparison.OrdinalIgnoreCase));
+            }
+
+            if (ValidationPolicies.Count != 0)
+            {
+                var validation = provider.GetRequiredService<IOptionsMonitor<JwtBearerOptions>>();
+
+                foreach (InboundValidationPolicy policy in ValidationPolicies)
+                {
+                    _ = validation.Get(policy.Scheme);
+                }
             }
 
             var downstream = provider.GetRequiredService<IOptionsMonitor<DownstreamApiOptions>>();
+
             foreach (IConfigurationSection service in Configuration.GetSection("DownstreamApis").GetChildren())
             {
                 _ = downstream.Get(service.Key);
@@ -124,6 +158,7 @@ internal sealed class NativeEnvironment : IDisposable
 
             _ = provider.GetRequiredService<IOptions<MsalMemoryTokenCacheOptions>>().Value;
             _ = provider.GetRequiredService<IOptions<MemoryCacheOptions>>().Value;
+
             Services = provider;
         }
         catch
@@ -138,6 +173,7 @@ internal sealed class NativeEnvironment : IDisposable
     internal ServiceProvider Services { get; }
     internal HashSet<string> ApplicationNames { get; }
     internal HashSet<string> DownstreamApiNames { get; }
+    internal IReadOnlyList<InboundValidationPolicy> ValidationPolicies { get; }
 
     internal bool TryRetain()
     {
@@ -199,9 +235,10 @@ internal sealed class NativeEnvironment : IDisposable
         }
     }
 
-    private static void ValidateApplication(MicrosoftIdentityApplicationOptions options, IConfigurationSection section)
+    private static void ValidateApplication(
+        MicrosoftIdentityApplicationOptions options, IConfigurationSection section, bool hasValidationPolicy)
     {
-        if (!section.GetSection("ManagedIdentity").Exists()
+        if (!hasValidationPolicy && !section.GetSection("ManagedIdentity").Exists()
             && (string.IsNullOrWhiteSpace(options.ClientId) || options.ClientCredentials?.Any() != true))
         {
             throw new ArgumentException("A client ID and credentials, or managed identity, are required.");
