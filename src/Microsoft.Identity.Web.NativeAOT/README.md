@@ -5,10 +5,13 @@
 > purposes only.
 
 A native shared library for C and C++ applications to acquire authorization
-headers and call downstream APIs using Microsoft.Identity.Web and MSAL, as
-well as to perform a token validation.
-An installed .NET runtime is not required; the library includes compiled runtime
-code and still requires the target OS's TLS, cryptography and ICU dependencies.
+headers and call downstream APIs using Microsoft.Identity.Web and MSAL.
+Token-validation configuration is supported; token validation and OIDC metadata
+prefetch are unavailable.
+
+The library targets .NET 10 and is published with Native AOT. An installed .NET
+runtime is not required; the library includes compiled runtime code and requires
+the target OS's TLS, cryptography and ICU dependencies.
 
 ## Getting started
 
@@ -194,8 +197,54 @@ the caller.
 and error-code values define the native token-validation contract.
 Input fields and error-code declarations do
 not imply support for PoP, certificate validation or authorization.
-Validation-only configuration is not implemented; `IdWebConfigure` still uses
-the acquisition configuration and credential requirements above.
+Inbound services are configured from the selected application section. Policy
+resolution and JWT service registration belong to the internal managed IdWeb
+policy layer; the native host manages configuration and runtime lifetime.
+A validation-only host does not need `ClientCredentials` or `ManagedIdentity`:
+
+```json
+{
+  "AzureAd": {
+    "Instance": "https://login.microsoftonline.com/",
+    "TenantId": "<tenant-id>",
+    "ClientId": "<application-client-id>",
+    "Audiences": ["<expected-token-audience>"],
+    "Protocols": {
+      "Bearer": {
+        "TokenTypes": {
+          "AccessToken": { "AppToken": true, "UserToken": true }
+        }
+      }
+    }
+  }
+}
+```
+
+Use `Authority` instead of `Instance` and `TenantId` to specify an absolute
+HTTPS authority. `Audience` and `Audiences` define accepted audiences; `ClientId`
+is not implicitly added. With no audiences configured, no token audience is
+accepted. Audience comparison is case-sensitive and does not ignore a trailing
+slash unless `AllowAudienceCaseInsensitivity` or `AllowAudienceTrailingSlashes`
+is explicitly enabled. The managed Bearer options preserve original JWT claim
+names and require signed tokens and issuer, audience, lifetime and expiration
+validation, with the default five-minute clock skew. These authentication options
+do not require `roles` or `scp`; the native host is responsible for authorization.
+
+Optional `InboundPolicies` is an array of objects with a nonempty `Label`.
+Policies inherit `ClientId`, `Instance`, `TenantId` and `Authority` from the
+selected section. Root and policy audiences are combined. Nonempty per-policy
+`ValidTenantIds` and `ValidApplicationIds` replace the inherited lists.
+Protocol definitions inherit by name; a policy's `Bearer` definition replaces
+the root `Bearer` definition. Omitted protocols default to application and user
+Bearer access tokens. Unsupported protocols, token types and policy settings
+are rejected, rather than treated as unrestricted Bearer validation.
+
+Configuration registers the managed inbound services and named options.
+The validation exports return HTTP 501. Tenant/application and token-type
+restrictions are stored in the policies but are not evaluated against tokens.
+Metadata retrieval and prefetch are unavailable.
+Do not treat successful configuration as successful token validation.
+Acquisition credentials remain required for outbound operations.
 
 The validation result exposes `authenticationScheme`, `subjectClaims`,
 `subjectClaimsCount`, `errors` and `errorCount`. Always use matching IdWeb headers
@@ -267,7 +316,7 @@ with another credential after endpoint rejection.
 | Provider | Settings |
 |---|---|
 | `NativePerRequestClientAssertion` | Supply `overrides.signedClientAssertion` on every acquisition. |
-| `OidcIdpSignedAssertion` | Unavailable in this revision; the managed `AddOidcFic` provider is not registered. |
+| `OidcIdpSignedAssertion` | Unavailable; the managed `AddOidcFic` provider is not registered. |
 
 Assertions require a signed, non-encrypted compact JWT with future `exp`.
 Per-request assertions must match the selected client ID, are copied before
@@ -275,8 +324,6 @@ async return and are rechecked before use. The identity provider validates
 signatures. The host owns renewal; assertion rotation alone does not bypass the
 access-token cache. Certificate loading is lazy and follows managed ownership.
 
-OIDC federation through `OidcIdpSignedAssertion` is a follow-up feature; a project
-reference to the managed package does not enable its provider.
 Root `KeyAttestation.Enabled: true` registers the
 managed key-attestation provider; its OS, Credential Guard and environment
 requirements still apply.

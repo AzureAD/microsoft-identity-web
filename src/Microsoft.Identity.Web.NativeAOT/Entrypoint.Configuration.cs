@@ -15,7 +15,7 @@ public static unsafe partial class Entrypoint
     private static readonly NativeRuntime s_runtime = new(s_logging);
 
     /// <summary>
-    /// Entry point for configuring the native acquisition environment.
+    /// Entry point for configuring the native identity environment.
     /// </summary>
     /// <param name="configurationJson">Borrowed zero-terminated UTF-8 JSON configuration.</param>
     /// <param name="sectionName">Borrowed zero-terminated UTF-8 configuration section name.</param>

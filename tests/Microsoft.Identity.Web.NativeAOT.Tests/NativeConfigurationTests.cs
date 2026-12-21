@@ -4,6 +4,10 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Compliance.Classification;
 using Microsoft.Extensions.Configuration;
@@ -311,6 +315,142 @@ public sealed partial class NativeConfigurationTests
         Assert.Equal("primary", options.Get(expectedName).ClientId);
         Assert.False(options.Get(expectedName).SendX5C);
         Assert.False(options.CurrentValue.SendX5C);
+    }
+
+    [Theory]
+    [InlineData("AzureAd")]
+    [InlineData("Custom")]
+    public async Task ValidationOnlyConfigurationRegistersManagedBearerServicesAsync(string sectionName)
+    {
+        // Arrange
+        string json = $$"""
+            {
+              "{{sectionName}}": {
+                "Instance": "https://login.microsoftonline.us/",
+                "TenantId": "tenant",
+                "ClientId": "native-api",
+                "Audiences": ["api://native-api"],
+                "Protocols": {
+                  "Bearer": {
+                    "TokenTypes": {
+                      "AccessToken": { "AppToken": true, "UserToken": true }
+                    }
+                  }
+                }
+              },
+              "Applications": {
+                "Outbound": {
+                  "ClientId": "outbound-client",
+                  "ClientCredentials": [
+                    { "SourceType": "ClientSecret", "ClientSecret": "synthetic" }
+                  ]
+                }
+              }
+            }
+            """;
+
+        // Act
+        using var environment = new NativeEnvironment(json, sectionName, new NativeLogCallbacks());
+        using IServiceScope scope = environment.Services.CreateScope();
+        AuthenticationScheme scheme = Assert.Single(await environment.Services
+            .GetRequiredService<IAuthenticationSchemeProvider>().GetAllSchemesAsync());
+        JwtBearerOptions jwt = environment.Services.GetRequiredService<IOptionsMonitor<JwtBearerOptions>>().Get(scheme.Name);
+        var application = environment.Services.GetRequiredService<IOptionsMonitor<MicrosoftIdentityApplicationOptions>>();
+
+        // Assert
+        Assert.Equal("https://login.microsoftonline.us/tenant/v2.0", jwt.Authority);
+        Assert.NotNull(jwt.ConfigurationManager);
+        Assert.NotNull(scope.ServiceProvider.GetRequiredService<IAuthenticationHandlerProvider>());
+        Assert.Equal(new[] { "api://native-api" }, jwt.TokenValidationParameters.ValidAudiences);
+        Assert.Null(application.CurrentValue.ClientCredentials);
+        Assert.Equal("synthetic", Assert.Single(application.Get("Outbound").ClientCredentials!).ClientSecret);
+        Assert.DoesNotContain(scheme.Name, environment.ApplicationNames);
+    }
+
+    [Fact]
+    public void ValidationSchemeNamesCannotBeUsedAsApplicationSelectors()
+    {
+        // Arrange
+        const string json = """
+            {
+              "AzureAd": {
+                "Name": "IdWeb.Native.Bearer.0",
+                "Authority": "https://login.microsoftonline.com/tenant/v2.0",
+                "ClientId": "native-api",
+                "Audiences": ["native-audience"]
+              }
+            }
+            """;
+
+        // Act and assert
+        Assert.Throws<ArgumentException>(() => new NativeEnvironment(json, "AzureAd", new NativeLogCallbacks()));
+    }
+
+    [Theory]
+    [InlineData("\"Authority\": \"http://login.microsoftonline.com/tenant\"")]
+    [InlineData("\"TokenValidationPolicy\": {\"ValidateAudience\": false}")]
+    public void MalformedOrUnsupportedInboundTrustPreservesPreviousEnvironment(string setting)
+    {
+        // Arrange
+        var runtime = new NativeRuntime(new NativeLogCallbacks());
+        runtime.Configure(Configuration, "Custom");
+        using NativeEnvironment previous = runtime.Environment;
+        string json = $$"""
+            {
+              "AzureAd": {
+                "Instance": "https://login.microsoftonline.com/",
+                "TenantId": "tenant",
+                "ClientId": "native-api",
+                "Audiences": ["api://native-api"],
+                "ClientCredentials": [
+                  { "SourceType": "ClientSecret", "ClientSecret": "synthetic" }
+                ],
+                {{setting}}
+              }
+            }
+            """;
+
+        // Act
+        Exception error = Assert.ThrowsAny<Exception>(() => runtime.Configure(json, "AzureAd"));
+
+        // Assert
+        Assert.True(error is ArgumentException or NotSupportedException);
+        Assert.Same(previous, runtime.Environment);
+    }
+
+    [Fact]
+    public async Task RetiredValidationServicesRemainUsableUntilLastOperationLeaseIsReleasedAsync()
+    {
+        // Arrange
+        var runtime = new NativeRuntime(new NativeLogCallbacks());
+        runtime.Configure(Configuration, "Custom");
+        using IDisposable lease = runtime.Acquire(out NativeEnvironment previous);
+        AuthenticationScheme scheme = Assert.Single(await previous.Services
+            .GetRequiredService<IAuthenticationSchemeProvider>().GetAllSchemesAsync());
+        JwtBearerOptions jwt = previous.Services.GetRequiredService<IOptionsMonitor<JwtBearerOptions>>().Get(scheme.Name);
+
+        // Act
+        runtime.Configure("""{"AzureAd": {"ManagedIdentity": {}}}""", "AzureAd");
+        using NativeEnvironment current = runtime.Environment;
+
+        // Assert
+        Assert.NotSame(previous, current);
+        Assert.Same(jwt, previous.Services.GetRequiredService<IOptionsMonitor<JwtBearerOptions>>().Get(scheme.Name));
+        jwt.Backchannel.CancelPendingRequests();
+        lease.Dispose();
+        Assert.True(SpinWait.SpinUntil(() =>
+        {
+            try
+            {
+                _ = previous.Services.GetService<IConfiguration>();
+                return false;
+            }
+            catch (ObjectDisposedException)
+            {
+                return true;
+            }
+        }, TimeSpan.FromSeconds(10)));
+        Assert.Throws<ObjectDisposedException>(() => jwt.Backchannel.CancelPendingRequests());
     }
 
     [LoggerMessage(EventId = 43, Level = LogLevel.Warning, Message = "Sensitive {Secret}; status {Status}.")]
