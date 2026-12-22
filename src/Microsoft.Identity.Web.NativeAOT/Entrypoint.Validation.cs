@@ -3,6 +3,7 @@
 
 using System;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 
 namespace Microsoft.Identity.Web.NativeAOT;
 
@@ -47,16 +48,22 @@ public static unsafe partial class Entrypoint
 
     private static NativeValidationResult* Validate(NativeValidationInput* input)
     {
+        IDisposable? lease = null;
+        string correlationId = string.Empty;
         try
         {
-            return AllocateValidationFailure(501, "Token validation is not implemented."u8);
+            NativeValidationRequest request = NativeValidationRequest.Read(input, out correlationId);
+            lease = s_runtime.Acquire(out NativeEnvironment environment);
+            return (NativeValidationResult*)Task.Run(
+                () => NativeValidationOperation.RunAsync(request, environment, lease, s_logging)).GetAwaiter().GetResult();
         }
-        catch (Exception)
+        catch (Exception error)
         {
             s_logging.BoundaryFailure("Native token validation failed.");
+            ReleaseLease(lease);
             try
             {
-                return AllocateValidationFailure(500, "Native token validation failed."u8);
+                return (NativeValidationResult*)NativeValidationOperation.Failure(error, correlationId);
             }
             catch (Exception)
             {
@@ -69,6 +76,8 @@ public static unsafe partial class Entrypoint
     private static void SubmitValidation(NativeValidationInput* input,
         delegate* unmanaged<NativeValidationResult*, void*, void> callback, void* callerContext)
     {
+        IDisposable? lease = null;
+        string correlationId = string.Empty;
         try
         {
             if (callback is null)
@@ -76,11 +85,14 @@ public static unsafe partial class Entrypoint
                 throw new ArgumentException("A completion callback is required.");
             }
 
-            Complete(callback, Validate(input), callerContext);
+            NativeValidationRequest request = NativeValidationRequest.Read(input, out correlationId);
+            lease = s_runtime.Acquire(out NativeEnvironment environment);
+            NativeValidationOperation.Submit(request, environment, lease, s_logging, (IntPtr)callback, (IntPtr)callerContext);
         }
-        catch (Exception)
+        catch (Exception error)
         {
             s_logging.BoundaryFailure("Native validation submission failed.");
+            ReleaseLease(lease);
             if (callback is null)
             {
                 return;
@@ -88,7 +100,7 @@ public static unsafe partial class Entrypoint
 
             try
             {
-                Complete(callback, AllocateValidationFailure(500, "Native validation submission failed."u8), callerContext);
+                Complete(callback, (NativeValidationResult*)NativeValidationOperation.Failure(error, correlationId), callerContext);
             }
             catch (Exception)
             {
@@ -130,17 +142,5 @@ public static unsafe partial class Entrypoint
                 s_logging.BoundaryFailure("Cannot produce a native metadata error completion.");
             }
         }
-    }
-
-    private static NativeValidationResult* AllocateValidationFailure(int statusCode, ReadOnlySpan<byte> errorDescription)
-    {
-        NativeValidationResult* result = AllocateResult<NativeValidationResult>(errorDescription);
-        if (result is not null)
-        {
-            result->HttpResponseStatusCode = statusCode;
-            result->ErrorDescription = (byte*)(result + 1);
-        }
-
-        return result;
     }
 }
