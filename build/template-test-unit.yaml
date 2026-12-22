@@ -7,7 +7,9 @@ steps:
   displayName: 'Run unit tests'
   inputs:
     testSelector: 'testAssemblies'
-    testAssemblyVer2: 'tests\Microsoft.Identity.Web.Test\bin\**\Microsoft.Identity.Web.Test.dll'
+    testAssemblyVer2: |
+        tests\Microsoft.Identity.Web.Test\bin\**\Microsoft.Identity.Web.Test.dll
+        tests\E2E Tests\GraphServiceClientTests\bin\**\GraphServiceClientTests.dll
     searchFolder: '$(System.DefaultWorkingDirectory)'
     runInParallel: true
     codeCoverageEnabled: true
