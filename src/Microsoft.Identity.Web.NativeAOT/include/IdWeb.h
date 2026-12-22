@@ -6,7 +6,7 @@
 
 /**
  * @file
- * Each complete control, log, header or HTTP result is one allocation containing all its data.
+ * Each complete SDK-owned validation, control, log, header or HTTP result is one allocation containing all its data.
  * Its returned pointer is the allocation base: CoTaskMemFree on Windows or free on Linux can release it directly.
  * SDK free exports, direct system deallocation and IdWeb::ResultPtr (C++) do not wipe allocation contents.
  * Never free embedded strings or bodies separately, or assume payload immediately follows the struct.
@@ -56,6 +56,28 @@ typedef enum IdWebLogLevel
     IdWebLogLevelNone = 6 /**< Filtering sentinel; never an emitted severity. */
 } IdWebLogLevel;
 
+/** Error code enumeration. */
+typedef enum IdWebErrorCode
+{
+    IdWebErrorCodeNone = 0,
+    IdWebErrorCodeOther = 1,
+    IdWebErrorTokenNotYetValid = 2,
+    IdWebErrorTokenExpired = 3,
+    IdWebErrorMissingExpirationTime = 4,
+    IdWebErrorNotBeforeAfterExpires = 5,
+    IdWebErrorInvalidAudience = 6,
+    IdWebErrorInvalidIssuer = 7,
+    IdWebErrorInvalidSignature = 8,
+    IdWebErrorInvalidTokenFormat = 9,
+    IdWebErrorMissingSigningToken = 10,
+    IdWebErrorCertificateUntrustedChain = 11,
+    IdWebErrorCertificateUnknown = 12,
+    IdWebErrorCertificateExpired = 13,
+    IdWebErrorCertificateNotYetValid = 14,
+    IdWebErrorCertificateDenied = 15,
+    IdWebErrorCertificateInvalidSubject = 16
+} IdWebErrorCode;
+
 /** Owned control outcome; free the complete allocation with IdWebFreeControlResult. */
 typedef struct IdWebControlResult
 {
@@ -70,26 +92,84 @@ typedef struct IdWebLogMessageCallbackContext
     IdWebLogLevel level; /**< Diagnostic severity; IdWebLogLevelNone is never emitted. */
 } IdWebLogMessageCallbackContext;
 
+/** A claim entity. */
+typedef struct IdWebClaim
+{
+    const char* name; /**< Original JWT claim name as a zero-terminated UTF-8 string. */
+    const char* value; /**< Zero-terminated UTF-8 value; repeated claims have separate entries. */
+} IdWebClaim;
+
+/** An error entry entity. */
+typedef struct IdWebErrorEntry
+{
+    const char* errorType; /**< Optional zero-terminated UTF-8 identifier, such as an IDX code. */
+    int errorCode; /**< IdWebErrorCode value. */
+    const char* errorMessage; /**< Optional zero-terminated UTF-8 detail differing from the result's errorDescription. */
+} IdWebErrorEntry;
+
+/** A request header entity. */
+typedef struct IdWebRequestHeader
+{
+    const char* name; /**< Header name as a zero-terminated UTF-8 string. */
+    const char* value; /**< Header value as a zero-terminated UTF-8 string. */
+} IdWebRequestHeader;
+
 /**
- * Host-supplied exchange context, not proof of inbound authentication.
- * The host authenticates/authorizes the caller; the SDK only parses this JWT,
- * without validating its signature, issuer, audience or expiration, or decrypting it.
- * Borrowed inputs must remain readable until sync return or async submission return.
- * Reserved fields must remain NULL or zero and are ignored.
+ * A request-local narrowing of a configured inbound policy.
+ * A NULL array inherits the configured value; a non-NULL array with count 0 is invalid.
+ * A named entry narrows that policy; an unlabeled entry narrows all selected policies and must stand alone.
+ * Unselected policies are excluded. Overrides must never widen configured trust.
+ */
+typedef struct IdWebInboundPolicyOverride
+{
+    const char* basePolicyLabel; /**< Optional zero-terminated UTF-8 policy label; NULL narrows all selected policies. */
+    const char* const* audiences; /**< Accepted audiences as zero-terminated UTF-8 strings; NULL inherits configured audiences. */
+    unsigned int audiencesCount; /**< Number of audience entries; a non-NULL array with count 0 is invalid. */
+    const char* const* validTenantIds; /**< Accepted tenant IDs as zero-terminated UTF-8 strings; NULL inherits configured tenant IDs. */
+    unsigned int validTenantIdsCount; /**< Number of tenant ID entries; a non-NULL array with count 0 is invalid. */
+    const char* const* validApplicationIds; /**< Accepted calling application IDs as zero-terminated UTF-8 strings; NULL inherits configured application IDs. */
+    unsigned int validApplicationIdsCount; /**< Number of application ID entries; a non-NULL array with count 0 is invalid. */
+} IdWebInboundPolicyOverride;
+
+/**
+ * A token-validation input entity.
+ * Initialize every field. Strings are zero-terminated UTF-8; arrays and strings remain host-owned.
+ * Declaring request URI/method fields does not enable proof-of-possession validation.
+ */
+typedef struct IdWebValidationInput
+{
+    const char* authorizationHeader; /**< Incoming Authorization header, including the protocol prefix. */
+    const char* xForwardedForHeader; /**< Optional X-Forwarded-For header as a zero-terminated UTF-8 string. */
+    const char* originalUriHeader; /**< Optional original request URI as a zero-terminated UTF-8 string. */
+    const char* originalMethodHeader; /**< Optional original HTTP method as a zero-terminated UTF-8 string. */
+    const char* idWebCorrelationId; /**< Optional request correlation ID. */
+    const IdWebRequestHeader* additionalHeaderValues; /**< Optional array of additional request headers. */
+    unsigned int additionalHeaderValuesCount; /**< Number of additional request header entries. */
+    const IdWebInboundPolicyOverride* inboundPolicyOverrides; /**< Optional array of inbound-policy narrowing overrides; NULL or a zero count means no override. */
+    unsigned int inboundPolicyOverridesCount; /**< Number of inbound-policy override entries. */
+} IdWebValidationInput;
+
+/**
+ * SDK-owned validation outcome, or a borrowed host-authenticated context supplied to acquisition.
+ * Acquisition only parses subjectToken; it does not validate its signature, issuer, audience or expiration.
+ * Free only SDK-owned results with IdWebFreeValidationResult; never free a borrowed host context with it.
+ * Result strings, claims and errors share the owning allocation. Acquisition borrows inputs until submission returns.
+ * Remaining reserved fields must stay NULL or zero; acquisition ignores the validation-only fields.
+ * Reserved fields preserve the IdWeb result layout. Use matching IdWeb headers and binaries.
  */
 typedef struct IdWebValidationResult
 {
-    unsigned int httpResponseStatusCode; /**< HTTP response status reported by the host's preceding authentication operation. */
+    unsigned int httpResponseStatusCode; /**< Validation status, or the host's preceding authentication status for acquisition. */
     const char* correlationId; /**< Optional preceding host correlation GUID; copied on submission. */
     const char* errorDescription; /**< Optional zero-terminated UTF-8 host authentication error description. */
     const char* wwwAuthenticate; /**< Optional zero-terminated UTF-8 host authentication WWW-Authenticate header. */
-    const char* subjectToken; /**< Required zero-terminated UTF-8 compact JWT; copied on submission. */
+    const char* subjectToken; /**< Validated JWT on success, or a host-authenticated JWT borrowed and copied by acquisition. */
     const char* subjectTokenType; /**< Optional zero-terminated UTF-8 subject token type supplied by the host. */
     const char* reserved1; /**< Reserved; must be NULL. */
     const char* reserved2; /**< Reserved; must be NULL. */
-    const char* reserved3; /**< Reserved; must be NULL. */
-    const void* reserved4; /**< Reserved opaque pointer; must be NULL. */
-    unsigned int reserved5; /**< Reserved; must be 0. */
+    const char* authenticationScheme; /**< Zero-terminated UTF-8 scheme, or NULL when unavailable. */
+    const IdWebClaim* subjectClaims; /**< Subject claims, or NULL. */
+    unsigned int subjectClaimsCount;
     const void* reserved6; /**< Reserved opaque pointer; must be NULL. */
     unsigned int reserved7; /**< Reserved; must be 0. */
     const char* reserved8; /**< Reserved; must be NULL. */
@@ -97,10 +177,8 @@ typedef struct IdWebValidationResult
     const void* reserved10; /**< Reserved opaque pointer; must be NULL. */
     unsigned int reserved11; /**< Reserved; must be 0. */
     const void* reserved12; /**< Reserved opaque pointer; must be NULL. */
-    const void* reserved13; /**< Reserved opaque pointer; must be NULL. */
-    unsigned int reserved14; /**< Reserved; must be 0. */
-    const char** reserved15; /**< Reserved; must be NULL. */
-    unsigned int reserved16; /**< Reserved; must be 0. */
+    const IdWebErrorEntry* errors; /**< Validation errors, or NULL. */
+    unsigned int errorCount;
 } IdWebValidationResult;
 
 /**
@@ -210,6 +288,20 @@ typedef struct IdWebDownstreamApiResult
 } IdWebDownstreamApiResult;
 
 /**
+ * Receives an SDK-owned validation result; free with IdWebFreeValidationResult.
+ * Runs without facade locks or thread affinity; may reenter APIs, but must not throw or block indefinitely.
+ * Keep callback code/context alive until the callback returns.
+ */
+typedef void (*IdWebValidationCompletionCallbackFunc)(IdWebValidationResult* idWebValidationResult, void* callerContext);
+
+/**
+ * Receives an SDK-owned control result; free with IdWebFreeControlResult.
+ * Runs without facade locks or thread affinity; may reenter APIs, but must not throw or block indefinitely.
+ * Keep callback code/context alive until the callback returns.
+ */
+typedef void (*IdWebCompletionCallbackFunc)(IdWebControlResult* idWebControlResult, void* callerContext);
+
+/**
  * Receives exactly one owned header result on success or failure, possibly before the async export returns.
  * Runs without facade locks or thread affinity; may reenter APIs, but must not throw or block indefinitely.
  * Keep callback code/context alive through return.
@@ -258,6 +350,39 @@ IDWEB_API const IdWebControlResult* IDWEB_CALLTYPE IdWebConfigure(const char* co
  * @param result Owned control result, or NULL for no action; embedded pointers must not be freed separately.
  */
 IDWEB_API void IDWEB_CALLTYPE IdWebFreeControlResult(const IdWebControlResult* result);
+
+/**
+ * Defines the synchronous token-validation boundary.
+ * @param input Borrowed validation input.
+ * @return Owned validation result, or NULL if allocation fails; free with IdWebFreeValidationResult.
+ */
+IDWEB_API const IdWebValidationResult* IDWEB_CALLTYPE IdWebValidate(const IdWebValidationInput* input);
+
+/**
+ * Defines the callback-based token-validation boundary.
+ * A missing callback is logged and no operation is started.
+ * @param input Borrowed validation input.
+ * @param completionCallback Required completion receiving an owned validation result, possibly NULL on allocation failure.
+ * @param nativeContext Host pointer returned unchanged.
+ */
+IDWEB_API void IDWEB_CALLTYPE IdWebValidateAsync(
+    const IdWebValidationInput* input, IdWebValidationCompletionCallbackFunc completionCallback, void* nativeContext);
+
+/**
+ * Defines OIDC metadata warm-up completion.
+ * A missing callback is logged and no operation is started.
+ * @param timeoutInSeconds Warm-up timeout in seconds.
+ * @param completionCallback Required completion receiving an owned control result, possibly NULL on allocation failure.
+ * @param nativeContext Host pointer returned unchanged.
+ */
+IDWEB_API void IDWEB_CALLTYPE IdWebPrefetchOpenIdConfigurationAsync(
+    unsigned int timeoutInSeconds, IdWebCompletionCallbackFunc completionCallback, void* nativeContext);
+
+/**
+ * Frees a complete SDK-owned validation result and its embedded data without wiping its contents.
+ * @param result Owned SDK result or NULL; never a borrowed host context or embedded pointer.
+ */
+IDWEB_API void IDWEB_CALLTYPE IdWebFreeValidationResult(const IdWebValidationResult* result);
 
 /**
  * Acquires a token and supported Authorization header synchronously with optional host-authenticated user context.

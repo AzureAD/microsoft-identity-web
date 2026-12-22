@@ -28,6 +28,10 @@ public unsafe sealed class NativeEntrypointTests
             &Entrypoint.IdWebCallDownstreamApiAsync;
         delegate* unmanaged<NativeDownstreamApiInput*, byte*, delegate* unmanaged<NativeDownstreamApiResult*, void*, void>, void*, void> appDownstream =
             &Entrypoint.IdWebCallDownstreamApiUnauthenticatedAsync;
+        delegate* unmanaged<NativeValidationInput*, delegate* unmanaged<NativeValidationResult*, void*, void>, void*, void> validate =
+            &Entrypoint.IdWebValidateAsync;
+        delegate* unmanaged<uint, delegate* unmanaged<NativeControlResult*, void*, void>, void*, void> prefetch =
+            &Entrypoint.IdWebPrefetchOpenIdConfigurationAsync;
         delegate* unmanaged<NativeLogMessageCallbackContext*, void> freeLog = &Entrypoint.IdWebFreeLogMessageCallbackContext;
         try
         {
@@ -39,9 +43,11 @@ public unsafe sealed class NativeEntrypointTests
             appHeader(null, null, null, null);
             downstream(null, null, null, null, null);
             appDownstream(null, null, null, null);
+            validate(null, null, null);
+            prefetch(1, null, null);
 
             // Assert
-            Assert.Equal(4, messages.Count);
+            Assert.Equal(6, messages.Count);
             foreach (IntPtr pointer in messages)
             {
                 Assert.Equal((int)NativeLogLevel.Error, ((NativeLogMessageCallbackContext*)pointer)->Level);
