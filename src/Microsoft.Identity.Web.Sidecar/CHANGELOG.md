@@ -4,10 +4,6 @@ Changes to the `Microsoft.Identity.Web.Sidecar` container image
 (`mcr.microsoft.com/entra-sdk/auth-sidecar`). Each release lists sidecar changes and the version of
 Microsoft.Identity.Web it bundles.
 
-## Unreleased
-
-- Require tokens that carry a `cnf` claim to be presented with the `PoP` scheme, and tighten app-only token detection for inbound PoP validation.
-
 ## 1.1.2 — 2026-09-22
 
 - Return HTTP 400 when a selected agent user ID is empty, malformed, or the empty GUID. See [#4011](https://github.com/AzureAD/microsoft-identity-web/pull/4011).
