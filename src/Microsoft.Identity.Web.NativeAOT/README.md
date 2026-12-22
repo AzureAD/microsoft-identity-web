@@ -5,9 +5,9 @@
 > purposes only.
 
 A native shared library for C and C++ applications to acquire authorization
-headers and call downstream APIs using Microsoft.Identity.Web and MSAL.
-Token-validation configuration is supported; token validation and OIDC metadata
-prefetch are unavailable.
+headers, call downstream APIs and validate inbound Bearer access tokens using
+Microsoft.Identity.Web and MSAL. OIDC metadata is retrieved on demand;
+explicit metadata prefetch is unavailable.
 
 The library targets .NET 10 and is published with Native AOT. An installed .NET
 runtime is not required; the library includes compiled runtime code and requires
@@ -18,7 +18,8 @@ the target OS's TLS, cryptography and ICU dependencies.
 1. Deploy the library and dependencies for the host OS and architecture.
 2. Include [`IdWeb.h`](include/IdWeb.h) and link or load the library.
 3. Call `IdWebConfigure` with UTF-8 JSON; a `NULL` section selects `AzureAd`.
-4. Request a header or HTTP response and free the complete returned result.
+4. Validate a token, request a header or call a downstream API, and free the
+   complete returned result.
 
 ```json
 {
@@ -80,10 +81,11 @@ and reserved count zero.
 | HTTP without inbound context | `IdWebCallDownstreamApiUnauthenticated` |
 
 Each operation also has an `Async` export. **Unauthenticated means no inbound
-user context**, not necessarily an anonymous outbound request. This library
-does not validate inbound tokens, authorize callers or provide interactive UI.
-The host must authenticate and authorize the caller before supplying a context;
-JWT parsing does not validate its signature, issuer, audience or expiration.
+user context**, not necessarily an anonymous outbound request. Acquisition and
+downstream calls do not validate inbound tokens, authorize callers or provide
+interactive UI. The host must authenticate and authorize the caller before
+supplying a context; use the validation API for Bearer authentication. JWT
+parsing alone does not validate its signature, issuer, audience or expiration.
 
 Strings, request bodies and response bodies are zero-terminated UTF-8.
 `inputBody` and `downstreamApiResult` cannot contain embedded zero bytes;
@@ -132,8 +134,8 @@ runtime faults are not recoverable input errors.
 
 Control results use integer `errorCode` values, not an enum:
 0 for success, 100 for configuration errors and 200 for logging callback
-errors. Metadata prefetch returns configuration error 100 while metadata retrieval
-is unavailable.
+errors. Metadata prefetch returns configuration error 100 because explicit
+warm-up is unavailable.
 These codes are separate from operation HTTP status codes.
 A failed logging drain does not permit releasing callback
 code or context.
@@ -177,7 +179,8 @@ referenced by those pointers.
 host-supplied exchange context. Its
 first six fields, in order, are `httpResponseStatusCode`, `correlationId`,
 `errorDescription`, `wwwAuthenticate`, `subjectToken` and `subjectTokenType`.
-Its remaining `reserved*` members are unused layout placeholders.
+Its additional validation fields carry the authentication scheme, claims and
+errors. Its `reserved*` members are unused layout placeholders.
 The overrides likewise contain `reserved1` through `reserved8`. All reserved
 fields are ignored placeholders, not supported options or validation data.
 Acquisition exchanges `subjectToken` but does not perform inbound token
@@ -239,12 +242,29 @@ the root `Bearer` definition. Omitted protocols default to application and user
 Bearer access tokens. Unsupported protocols, token types and policy settings
 are rejected, rather than treated as unrestricted Bearer validation.
 
-Configuration registers the managed inbound services and named options.
-The validation exports return HTTP 501. Tenant/application and token-type
-restrictions are stored in the policies but are not evaluated against tokens.
-Metadata retrieval and prefetch are unavailable.
-Do not treat successful configuration as successful token validation.
-Acquisition credentials remain required for outbound operations.
+Validation uses the managed IdWeb JWT Bearer pipeline, trying named policies in
+order. HTTP 200 returns the validated token, type `Access`, scheme `Bearer` and
+original claims, with repeated claims as separate entries. Claim strings are
+zero-terminated UTF-8; C-string readers stop at the first embedded zero.
+
+Authentication failures return HTTP 401 with a Bearer challenge and structured
+errors, without a token or claims. Invalid inputs and unsupported constraints
+return HTTP 400. Nonempty correlation IDs are preserved; otherwise one is generated.
+
+Tenant/application allowlists, policies excluding app or user tokens, and
+nonempty request-local overrides are unsupported and fail validation closed,
+even with a permissive fallback policy. Configuration success does not imply
+validation support for these constraints.
+
+For additional headers, a NULL array or zero count is ignored, NULL names are
+skipped and NULL values become empty values. Later entries replace identical
+names; differently cased duplicates are rejected. The adapter applies no header
+syntax filter or fixed count limit. Original method and URI are optional;
+a nonempty URI must be absolute. Proof-of-possession validation is unsupported.
+
+Inputs are copied before async submission returns. Completion may occur inline;
+pending operations retain their environment across reconfiguration.
+Explicit metadata prefetch remains unavailable.
 
 The validation result exposes `authenticationScheme`, `subjectClaims`,
 `subjectClaimsCount`, `errors` and `errorCount`. Always use matching IdWeb headers
