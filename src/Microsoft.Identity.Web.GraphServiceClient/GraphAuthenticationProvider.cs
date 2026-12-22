@@ -90,8 +90,8 @@ namespace Microsoft.Identity.Web
                 authorizationHeaderProviderOptions.HttpMethod = GetHttpMethod(request.HttpMethod);
             }
 
-            // Add the authorization header
-            if (_allowedGraphHostsValidator.IsUrlHostValid(request.URI) && !request.Headers.ContainsKey(AuthorizationHeaderKey))
+            // Add the authorization header (only for HTTPS requests to Microsoft Graph hosts)
+            if (IsHttpsGraphUri(request.URI) && !request.Headers.ContainsKey(AuthorizationHeaderKey))
             {
                 string authorizationHeader = await _authorizationHeaderProvider.CreateAuthorizationHeaderAsync(
                         authorizationHeaderProviderOptions.RequestAppToken ? _defaultGraphScope : scopes!,
@@ -111,6 +111,13 @@ namespace Microsoft.Identity.Web
                         authorizationHeaderProviderOptions.AcquireTokenOptions.LongRunningWebApiSessionKey;
                 }
             }
+        }
+
+        private static bool IsHttpsGraphUri(Uri uri)
+        {
+            return uri.IsAbsoluteUri
+                && string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+                && _allowedGraphHostsValidator.IsUrlHostValid(uri);
         }
 
         /// <summary>
