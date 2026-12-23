@@ -18,3 +18,23 @@ Summary of the changes (Less than 80 chars)
 {Detail}
 
 Fixes #{bug number} (in this specific format)
+
+## Backward Compatibility and Breaking Changes
+
+<!-- Required for every PR. Select exactly one. -->
+
+- [ ] No known breaking changes.
+- [ ] Known breaking changes.
+- [ ] Potential breaking changes depending on application usage or configuration.
+- [ ] Compatibility impact is unknown and requires further assessment.
+
+### Impact Assessment
+
+<!-- Consider existing applications upgrading without code or configuration changes. -->
+
+- Public API or contract changes:
+- Runtime behavior changes:
+- Configuration or default value changes:
+- Dependency or platform changes:
+- Authentication, security or token handling changes:
+- Existing application scenarios potentially affected:

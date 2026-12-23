@@ -32,4 +32,7 @@ internal static class PopConstants
 
     /// <summary>HttpContext.Items key holding the validated inner access token (a JsonWebToken).</summary>
     public const string ValidatedAccessTokenItemKey = "Sidecar.Pop.ValidatedAccessToken";
+
+    /// <summary>The confirmation claim (RFC 7800) that binds an access token to a proof-of-possession key.</summary>
+    public const string ConfirmationClaimType = "cnf";
 }

@@ -74,7 +74,11 @@ Set it to `true` to opt in to following redirects.
 The `/Validate` endpoint also accepts a Signed HTTP Request (SHR) Proof-of-Possession credential using
 the `PoP` authorization scheme, in addition to `Bearer`. PoP validation is scoped to **app-only
 (client-credentials) tokens** and validates the embedded access token through the same `AzureAd`
-configuration (issuer, audience, signing keys) used for bearer validation. Bearer behavior is unchanged.
+configuration (issuer, audience, signing keys) used for bearer validation. A token is treated as
+app-only when it carries no `scp` claim and either has `idtyp` set to `app` or, when `idtyp` is not
+emitted, has no user-identity claims (`upn`, `preferred_username`, `unique_name`, `amr`) and a `sub`
+equal to its `oid`. Access tokens carrying a `cnf` (confirmation) claim must be presented with the
+`PoP` scheme and are rejected under `Bearer` on all sidecar endpoints.
 
 Because the sidecar is invoked by its co-located application, the caller must supply the original
 request line the SHR was signed over via two headers:

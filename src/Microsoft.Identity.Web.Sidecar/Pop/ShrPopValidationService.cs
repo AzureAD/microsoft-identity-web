@@ -19,6 +19,9 @@ internal sealed class ShrPopValidationService
     // SignedHttpRequestHandler is stateless and thread-safe, so a single shared instance is used.
     private static readonly SignedHttpRequestHandler s_handler = new();
 
+    // Claims that identify a signed-in user and do not appear in application tokens.
+    private static readonly string[] s_userIdentityClaims = ["upn", "preferred_username", "unique_name", "amr"];
+
     private readonly IOptionsMonitor<JwtBearerOptions> _jwtBearerOptionsMonitor;
     private readonly IOptionsMonitor<SidecarOptions> _sidecarOptionsMonitor;
 
@@ -140,26 +143,37 @@ internal sealed class ShrPopValidationService
     }
 
     /// <summary>
-    /// Distinguishes an app-only (client-credentials) token from a delegated/user token. A delegated
-    /// token carries the <c>scp</c> (scope) claim while an app-only token does not; the optional
-    /// <c>idtyp</c> claim, when emitted, states this authoritatively (<c>"app"</c> vs <c>"user"</c>). A
-    /// token is treated as app-only only when it has no <c>scp</c> AND (no <c>idtyp</c>, or
-    /// <c>idtyp == "app"</c>). <c>idtyp</c> is not required because it is an optional claim many tenants
-    /// do not emit. The token is signed and validated, so a caller cannot evade this by reshaping claims.
+    /// Distinguishes an app-only (client-credentials) token from a delegated/user token, failing closed
+    /// when the token's shape is ambiguous. A token is rejected if it carries a <c>scp</c> claim (of any
+    /// JSON type). When the optional <c>idtyp</c> claim is present it is authoritative and must be the
+    /// string <c>"app"</c>. When <c>idtyp</c> is absent (it is an optional claim many tenants do not emit),
+    /// the token must carry no user-identity claims and its <c>sub</c> must equal its <c>oid</c>, as it
+    /// does for application (service principal) tokens issued by Microsoft Entra ID.
     /// </summary>
-    private static bool IsAppOnlyToken(JsonWebToken token)
+    internal static bool IsAppOnlyToken(JsonWebToken token)
     {
-        if (token.TryGetPayloadValue<string>("scp", out _))
+        if (token.HasClaim("scp"))
         {
             return false;
         }
 
-        if (token.TryGetPayloadValue<string>("idtyp", out string? idtyp) &&
-            !string.Equals(idtyp, "app", StringComparison.OrdinalIgnoreCase))
+        if (token.HasClaim("idtyp"))
         {
-            return false;
+            return token.TryGetPayloadValue<string>("idtyp", out string? idtyp) &&
+                string.Equals(idtyp, "app", StringComparison.OrdinalIgnoreCase);
         }
 
-        return true;
+        foreach (string userClaim in s_userIdentityClaims)
+        {
+            if (token.HasClaim(userClaim))
+            {
+                return false;
+            }
+        }
+
+        return token.TryGetPayloadValue<string>("oid", out string? oid) &&
+            token.TryGetPayloadValue<string>("sub", out string? sub) &&
+            !string.IsNullOrEmpty(oid) &&
+            string.Equals(oid, sub, StringComparison.Ordinal);
     }
 }
