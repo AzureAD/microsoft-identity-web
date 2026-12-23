@@ -751,6 +751,7 @@ else
         {
             // Handles MicrosoftIdentityWebChallengeUserException
             // and initiates user consent/authentication flow
+            // (with several authentication schemes: HandleException(ex, authenticationScheme))
             ConsentHandler.HandleException(ex);
         }
     }

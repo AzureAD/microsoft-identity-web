@@ -1,1 +1,3 @@
 #nullable enable
+Microsoft.Identity.Web.MicrosoftIdentityConsentAndConditionalAccessHandler.ChallengeUser(string![]? scopes, string? claims, string? userflow, string? authenticationScheme) -> void
+Microsoft.Identity.Web.MicrosoftIdentityConsentAndConditionalAccessHandler.HandleException(System.Exception! exception, string? authenticationScheme) -> void
