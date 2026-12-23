@@ -188,6 +188,43 @@ internal static class PopTestCrypto
     }
 
     /// <summary>
+    /// Mints an access token with exactly the supplied payload <paramref name="claims"/> plus a <c>cnf</c>
+    /// claim advertising <paramref name="cnfKey"/>. Used to exercise the app-only guard with token shapes
+    /// that omit the optional <c>idtyp</c> claim.
+    /// </summary>
+    public static string CreateAccessTokenWithClaims(
+        string issuer,
+        string audience,
+        DateTime expires,
+        IDictionary<string, object> claims,
+        RSA cnfKey,
+        string cnfKeyId)
+    {
+        var handler = new JsonWebTokenHandler();
+        DateTime now = DateTime.UtcNow;
+
+        var allClaims = new Dictionary<string, object>(claims)
+        {
+            ["cnf"] = BuildCnf(cnfKey, cnfKeyId),
+        };
+
+        var descriptor = new SecurityTokenDescriptor
+        {
+            Issuer = issuer,
+            Audience = audience,
+            IssuedAt = now,
+            NotBefore = now.AddMinutes(-5),
+            Expires = expires,
+            SigningCredentials = new SigningCredentials(
+                new RsaSecurityKey(AccessTokenSigningKey) { KeyId = AccessTokenKeyId },
+                SecurityAlgorithms.RsaSha256),
+            Claims = allClaims,
+        };
+
+        return handler.CreateToken(descriptor);
+    }
+
+    /// <summary>
     /// Creates an SHR over the given method + URI, signed by <paramref name="popSigningKey"/>.
     /// When <paramref name="tsOverrideEpochSeconds"/> is supplied, that exact (signed) ts is embedded
     /// instead of the current time - used to deterministically produce an expired-ts token.

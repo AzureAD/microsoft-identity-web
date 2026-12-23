@@ -185,6 +185,30 @@ namespace Microsoft.Identity.Web.Test
             Assert.Null(metadata);
         }
 
+        [Theory]
+        [InlineData(TokenSource.IdentityProvider, "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF")]
+        [InlineData(TokenSource.IdentityProvider, null)]
+        [InlineData(TokenSource.Cache, null)]
+        public void FromMsal_MapsAcquisitionCertificateThumbprint(TokenSource tokenSource, string? thumbprint)
+        {
+            // Arrange
+            var result = new AuthenticationResult(
+                "access-token", false, null, DateTimeOffset.UtcNow.AddHours(1),
+                DateTimeOffset.UtcNow.AddHours(2), "tenant", null, null,
+                new[] { "scope" }, Guid.NewGuid(), new AuthenticationResultMetadata(tokenSource))
+            {
+                CertificateThumbprint256 = thumbprint,
+            };
+
+            // Act
+            var acquired = AcquireTokenResultFactory.FromMsal(result);
+
+            // Assert
+            Assert.NotNull(acquired.Metadata);
+            Assert.Equal(thumbprint, acquired.Metadata.CertificateThumbprint256);
+            Assert.Equal((Abstractions.AcquiredTokenSource)tokenSource, acquired.Metadata.TokenSource);
+        }
+
         [Fact]
         public void FromMsal_MapsExpiresOn_ToTopLevelAndMetadata()
         {

@@ -4,6 +4,15 @@ Changes to the `Microsoft.Identity.Web.Sidecar` container image
 (`mcr.microsoft.com/entra-sdk/auth-sidecar`). Each release lists sidecar changes and the version of
 Microsoft.Identity.Web it bundles.
 
+## 1.2.0 — 2026-12-22
+
+- Accept loopback callers only from `127.0.0.1` and `::1`. See [#4184](https://github.com/AzureAD/microsoft-identity-web/pull/4184).
+- Bound the token cache (`Sidecar:TokenCacheSizeLimitBytes`, default 64 MiB) and rate-limit the token acquisition routes (`Sidecar:TokenAcquisitionPermitLimit`, default 1,000 requests per second). Requests over the limit return HTTP 429. See [#4189](https://github.com/AzureAD/microsoft-identity-web/pull/4189).
+- Build the Azure Linux image for `linux/amd64` and `linux/arm64`. See [#4188](https://github.com/AzureAD/microsoft-identity-web/pull/4188).
+- Apply `ClaimsFromClient` from per-request options overrides. See [#4199](https://github.com/AzureAD/microsoft-identity-web/pull/4199).
+- Update Microsoft.Bcl.Cryptography to 10.0.16. See [#4178](https://github.com/AzureAD/microsoft-identity-web/pull/4178).
+- Microsoft.Identity.Web upgraded to [4.20.0](https://github.com/AzureAD/microsoft-identity-web/releases/tag/4.20.0).
+
 ## 1.1.2 — 2026-09-22
 
 - Return HTTP 400 when a selected agent user ID is empty, malformed, or the empty GUID. See [#4011](https://github.com/AzureAD/microsoft-identity-web/pull/4011).

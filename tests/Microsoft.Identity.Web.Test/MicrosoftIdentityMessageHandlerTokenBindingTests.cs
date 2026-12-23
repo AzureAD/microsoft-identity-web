@@ -37,16 +37,262 @@ namespace Microsoft.Identity.Web.Test
         }
 
         [Fact]
+        public void GetIdWebAuthenticationInfo_NullResponse_ThrowsArgumentNullException()
+        {
+            // Arrange
+            HttpResponseMessage response = null!;
+
+            // Act
+            var exception = Assert.Throws<ArgumentNullException>(() => response.GetIdWebAuthenticationInfo());
+
+            // Assert
+            Assert.Equal("response", exception.ParamName);
+        }
+
+        [Fact]
+        public void GetIdWebAuthenticationInfo_UntrackedResponse_ReturnsNull()
+        {
+            // Arrange
+            using var response = new HttpResponseMessage(HttpStatusCode.OK);
+            response.Headers.TryAddWithoutValidation("X-Mtls-Certificate-Thumbprint", "server-value");
+
+            // Act
+            HttpResponseAuthenticationInfo? info = response.GetIdWebAuthenticationInfo();
+
+            // Assert
+            Assert.Null(info);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void SetAuthenticationInfo_RepeatedRegistration_PreservesFirstInformation(bool sameInstance)
+        {
+            // Arrange
+            using var response = new HttpResponseMessage(HttpStatusCode.OK);
+            var first = new HttpResponseAuthenticationInfo(null, new TokenAcquisitionMetadata());
+            var second = sameInstance ? first : new HttpResponseAuthenticationInfo(null, new TokenAcquisitionMetadata());
+
+            // Act
+            HttpResponseMessageAuthenticationExtensions.SetAuthenticationInfo(response, first);
+            HttpResponseMessageAuthenticationExtensions.SetAuthenticationInfo(response, second);
+
+            // Assert
+            Assert.Same(first, response.GetIdWebAuthenticationInfo());
+        }
+
+        [Fact]
+        public async Task SendAsync_NestedBearerHandlers_PreservesInnerHandlerMetadata()
+        {
+            // Arrange
+            var outerMetadata = new TokenAcquisitionMetadata { DurationTotalInMs = 1 };
+            var innerMetadata = new TokenAcquisitionMetadata { DurationTotalInMs = 2 };
+            var provider = Substitute.For<IAuthorizationHeaderProvider2>();
+            provider.CreateAuthorizationHeaderInformationAsync(
+                Arg.Any<IEnumerable<string>>(), Arg.Any<AuthorizationHeaderProviderOptions>(),
+                Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>())
+                .Returns(
+                    new OperationResult<AuthorizationHeaderInformation, AuthorizationHeaderError>(
+                        new AuthorizationHeaderInformation { AuthorizationHeaderValue = "Bearer outer", Metadata = outerMetadata }),
+                    new OperationResult<AuthorizationHeaderInformation, AuthorizationHeaderError>(
+                        new AuthorizationHeaderInformation { AuthorizationHeaderValue = "Bearer inner", Metadata = innerMetadata }));
+            var options = new MicrosoftIdentityMessageHandlerOptions { Scopes = { "scope" } };
+            var factory = Substitute.For<IMsalMtlsHttpClientFactory>();
+            using var client = new HttpClient(new MicrosoftIdentityMessageHandler(provider, options, factory, _mockLogger)
+            {
+                InnerHandler = new MicrosoftIdentityMessageHandler(provider, options, factory, _mockLogger)
+                {
+                    InnerHandler = new CapturingTestHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)),
+                },
+            });
+
+            // Act
+            using var response = await client.GetAsync("https://api.example.com/data");
+
+            // Assert
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Same(innerMetadata, response.GetIdWebAuthenticationInfo()?.TokenAcquisitionMetadata);
+        }
+
+        [Theory]
+        [InlineData(false, false, false)]
+        [InlineData(false, false, true)]
+        [InlineData(false, true, false)]
+        [InlineData(false, true, true)]
+        [InlineData(true, true, false)]
+        [InlineData(true, true, true)]
+        public async Task SendAsync_DefaultProvider_FlowsMsalAcquisitionMetadata(bool bound, bool appToken, bool cacheHit)
+        {
+            // Arrange
+            using var bindingCertificate = CreateTestCertificate();
+            using var acquisitionCertificate = CreateCustomProtocolCertificate();
+            string? acquisitionThumbprint = cacheHit ? null : acquisitionCertificate.GetCertHashString(HashAlgorithmName.SHA256);
+            var msalMetadata = new AuthenticationResultMetadata(cacheHit ? TokenSource.Cache : TokenSource.IdentityProvider)
+            {
+                DurationTotalInMs = 42,
+            };
+            var result = new AuthenticationResult(
+                "token", false, null, DateTimeOffset.UtcNow.AddHours(1),
+                DateTimeOffset.UtcNow.AddHours(2), "tenant", null, null,
+                new[] { "scope" }, Guid.NewGuid(), msalMetadata)
+            {
+                CertificateThumbprint256 = acquisitionThumbprint,
+                BindingCertificate = bound ? bindingCertificate : null,
+            };
+            var tokenAcquisition = Substitute.For<ITokenAcquisition>();
+            tokenAcquisition.GetAuthenticationResultForAppAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<TokenAcquisitionOptions>())
+                .Returns(result);
+            tokenAcquisition.GetAuthenticationResultForUserAsync(
+                Arg.Any<IEnumerable<string>>(), Arg.Any<string>(), Arg.Any<string>(),
+                Arg.Any<string>(), Arg.Any<ClaimsPrincipal>(), Arg.Any<TokenAcquisitionOptions>())
+                .Returns(result);
+            using var mtlsClient = new HttpClient(new CapturingTestHandler(_ => new HttpResponseMessage(HttpStatusCode.BadRequest)));
+            var factory = Substitute.For<IMsalMtlsHttpClientFactory>();
+            factory.GetHttpClient(bindingCertificate).Returns(mtlsClient);
+            using var handler = new MicrosoftIdentityMessageHandler(
+                new DefaultAuthorizationHeaderProvider(tokenAcquisition),
+                new MicrosoftIdentityMessageHandlerOptions
+                {
+                    Scopes = { "scope" },
+                    RequestAppToken = appToken,
+                    ProtocolScheme = bound ? "MTLS_POP" : "Bearer",
+                },
+                factory, _mockLogger)
+            {
+                InnerHandler = new CapturingTestHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)),
+            };
+            using var client = new HttpClient(handler);
+
+            // Act
+            using var response = await client.GetAsync("https://api.example.com/data");
+
+            // Assert
+            Assert.Equal(bound ? HttpStatusCode.BadRequest : HttpStatusCode.OK, response.StatusCode);
+            var info = response.GetIdWebAuthenticationInfo();
+            Assert.NotNull(info);
+            Assert.Equal(bound ? bindingCertificate.GetCertHashString(HashAlgorithmName.SHA256) : null, info.MtlsCertificateThumbprint256);
+            Assert.NotNull(info.TokenAcquisitionMetadata);
+            Assert.Equal(acquisitionThumbprint, info.TokenAcquisitionMetadata.CertificateThumbprint256);
+            Assert.Equal(cacheHit ? AcquiredTokenSource.Cache : AcquiredTokenSource.IdentityProvider, info.TokenAcquisitionMetadata.TokenSource);
+            Assert.Equal(42, info.TokenAcquisitionMetadata.DurationTotalInMs);
+            Assert.Equal(result.ExpiresOn, info.TokenAcquisitionMetadata.ExpiresOn);
+        }
+
+        [Theory]
+        [InlineData(HttpStatusCode.OK)]
+        [InlineData(HttpStatusCode.Unauthorized)]
+        public async Task SendAsync_MtlsCertificateRotation_RecordsEachResponsesCertificate(HttpStatusCode finalStatus)
+        {
+            // Arrange
+            using var firstCertificate = CreateTestCertificate();
+            using var secondCertificate = CreateCustomProtocolCertificate();
+            string firstThumbprint = firstCertificate.GetCertHashString(HashAlgorithmName.SHA256);
+            string secondThumbprint = secondCertificate.GetCertHashString(HashAlgorithmName.SHA256);
+            var credentialsProvider = Substitute.For<ICredentialsProvider>();
+            credentialsProvider.GetCredentialAsync(
+                Arg.Any<CredentialSourceLoaderParameters?>(), Arg.Any<CancellationToken>())
+                .Returns(
+                    new CredentialDescription { SourceType = CredentialSource.Certificate, Certificate = firstCertificate },
+                    new CredentialDescription { SourceType = CredentialSource.Certificate, Certificate = secondCertificate });
+            using var firstResponse = new HttpResponseMessage(HttpStatusCode.Unauthorized);
+            using var secondResponse = new HttpResponseMessage(finalStatus);
+            using var firstClient = new HttpClient(new CapturingTestHandler(_ => firstResponse));
+            using var secondClient = new HttpClient(new CapturingTestHandler(_ => secondResponse));
+            var factory = Substitute.For<IMsalMtlsHttpClientFactory>();
+            factory.GetHttpClient(firstCertificate).Returns(firstClient);
+            factory.GetHttpClient(secondCertificate).Returns(secondClient);
+            using var client = new HttpClient(new MicrosoftIdentityMessageHandler(
+                Substitute.For<IAuthorizationHeaderProvider>(),
+                new MicrosoftIdentityMessageHandlerOptions
+                {
+                    ProtocolScheme = "MTLS",
+                    BaseUrl = "https://api.example.com",
+                },
+                factory, credentialsProvider, _mockLogger));
+
+            // Act
+            using var response = await client.GetAsync("https://api.example.com/data");
+            response.RequestMessage = null;
+            firstCertificate.Dispose();
+            secondCertificate.Dispose();
+
+            // Assert
+            Assert.Same(secondResponse, response);
+            Assert.Equal(finalStatus, response.StatusCode);
+            Assert.Equal(firstThumbprint, firstResponse.GetIdWebAuthenticationInfo()?.MtlsCertificateThumbprint256);
+            var info = response.GetIdWebAuthenticationInfo();
+            Assert.NotNull(info);
+            Assert.Null(info.TokenAcquisitionMetadata);
+            Assert.Equal(secondThumbprint, info.MtlsCertificateThumbprint256);
+            Assert.Matches("^[0-9A-F]{64}$", info.MtlsCertificateThumbprint256);
+            Assert.Same(info, response.GetIdWebAuthenticationInfo());
+        }
+
+        [Fact]
+        public async Task SendAsync_ConcurrentBoundRequests_KeepIndependentThumbprints()
+        {
+            // Arrange
+            using var firstCertificate = CreateTestCertificate();
+            using var secondCertificate = CreateCustomProtocolCertificate();
+            var firstMetadata = new TokenAcquisitionMetadata { DurationTotalInMs = 1 };
+            var secondMetadata = new TokenAcquisitionMetadata { DurationTotalInMs = 2 };
+            var firstAcquisitionStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseFirstAcquisition = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var provider = Substitute.For<IAuthorizationHeaderProvider2>();
+            provider.CreateAuthorizationHeaderInformationAsync(
+                Arg.Any<IEnumerable<string>>(), Arg.Any<AuthorizationHeaderProviderOptions>(),
+                Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>())
+                .Returns(async call =>
+                {
+                    bool isFirst = call.ArgAt<IEnumerable<string>>(0).Single() == "first";
+                    if (isFirst)
+                    {
+                        firstAcquisitionStarted.SetResult(true);
+                        await releaseFirstAcquisition.Task.WaitAsync(call.ArgAt<CancellationToken>(3));
+                    }
+
+                    return new OperationResult<AuthorizationHeaderInformation, AuthorizationHeaderError>(
+                        new AuthorizationHeaderInformation
+                        {
+                            AuthorizationHeaderValue = "Custom token",
+                            BindingCertificate = isFirst ? firstCertificate : secondCertificate,
+                            Metadata = isFirst ? firstMetadata : secondMetadata,
+                        });
+                });
+            using var transportClient = new HttpClient(new CapturingTestHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)));
+            var factory = Substitute.For<IMsalMtlsHttpClientFactory>();
+            factory.GetHttpClient(Arg.Any<X509Certificate2>()).Returns(transportClient);
+            using var client = new HttpClient(new MicrosoftIdentityMessageHandler(provider, null, factory, _mockLogger));
+            using var firstRequest = new HttpRequestMessage(HttpMethod.Get, "https://api.example.com/first")
+                .WithAuthenticationOptions(new MicrosoftIdentityMessageHandlerOptions { Scopes = { "first" } });
+            using var secondRequest = new HttpRequestMessage(HttpMethod.Get, "https://api.example.com/second")
+                .WithAuthenticationOptions(new MicrosoftIdentityMessageHandlerOptions { Scopes = { "second" } });
+
+            // Act
+            Task<HttpResponseMessage> firstSend = client.SendAsync(firstRequest);
+            await firstAcquisitionStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            using var secondResponse = await client.SendAsync(secondRequest);
+            releaseFirstAcquisition.SetResult(true);
+            using var firstResponse = await firstSend;
+
+            // Assert
+            Assert.Equal(firstCertificate.GetCertHashString(HashAlgorithmName.SHA256), firstResponse.GetIdWebAuthenticationInfo()?.MtlsCertificateThumbprint256);
+            Assert.Equal(secondCertificate.GetCertHashString(HashAlgorithmName.SHA256), secondResponse.GetIdWebAuthenticationInfo()?.MtlsCertificateThumbprint256);
+            Assert.Same(firstMetadata, firstResponse.GetIdWebAuthenticationInfo()?.TokenAcquisitionMetadata);
+            Assert.Same(secondMetadata, secondResponse.GetIdWebAuthenticationInfo()?.TokenAcquisitionMetadata);
+        }
+
+        [Fact]
         public async Task SendAsync_ClaimsRetry_DisposesUnreadChallengeBeforeReusingConstrainedClient()
         {
             // Arrange
             using var certificate = CreateTestCertificate();
-            using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            using var cancellation = new CancellationTokenSource();
             using var listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start();
             string address = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/resource";
             int connections = 0;
-            Task server = ServeChallengeAndSuccessAsync();
             async Task ServeChallengeAndSuccessAsync()
             {
                 using var firstConnection = await listener.AcceptTcpClientAsync(cancellation.Token);
@@ -84,6 +330,7 @@ namespace Microsoft.Identity.Web.Test
                     new AuthorizationHeaderInformation { AuthorizationHeaderValue = "Custom token", BindingCertificate = certificate }));
             using var certificateClient = new HttpClient(new SocketsHttpHandler
             {
+                UseProxy = false,
                 MaxConnectionsPerServer = 1,
                 MaxResponseDrainSize = 0,
             });
@@ -93,6 +340,8 @@ namespace Microsoft.Identity.Web.Test
                 new MicrosoftIdentityMessageHandlerOptions { ProtocolScheme = "Custom", Scopes = { "scope" } },
                 factory, _mockLogger));
 
+            cancellation.CancelAfter(TimeSpan.FromSeconds(20));
+            Task server = ServeChallengeAndSuccessAsync();
             try
             {
                 // Act
@@ -307,6 +556,7 @@ namespace Microsoft.Identity.Web.Test
             // Assert
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             Assert.Equal(information.AuthorizationHeaderValue, capturedHeader);
+            Assert.Equal(certificate.GetCertHashString(HashAlgorithmName.SHA256), response.GetIdWebAuthenticationInfo()?.MtlsCertificateThumbprint256);
             mtlsFactory.Received(1).GetHttpClient(certificate);
             await provider.Received(1).CreateAuthorizationHeaderInformationAsync(
                 Arg.Any<IEnumerable<string>>(),
@@ -350,6 +600,7 @@ namespace Microsoft.Identity.Web.Test
             // Assert
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             Assert.Equal("Bearer rich-token", capturedHeader);
+            Assert.Null(response.GetIdWebAuthenticationInfo());
             await provider.DidNotReceive().CreateAuthorizationHeaderAsync(
                 Arg.Any<IEnumerable<string>>(), Arg.Any<AuthorizationHeaderProviderOptions>(),
                 Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>());
@@ -428,6 +679,11 @@ namespace Microsoft.Identity.Web.Test
             using var firstCertificate = CreateTestCertificate();
             using var secondCertificate = CreateCustomProtocolCertificate();
             const string claims = "{\"access_token\":{\"custom\":{\"essential\":true}}}";
+            var firstMetadata = new TokenAcquisitionMetadata
+            {
+                CertificateThumbprint256 = firstCertificate.GetCertHashString(HashAlgorithmName.SHA256),
+            };
+            var secondMetadata = new TokenAcquisitionMetadata { TokenSource = AcquiredTokenSource.Cache };
             var provider = Substitute.For<IAuthorizationHeaderProvider2>();
             var capturedClaims = new List<string?>();
             var capturedOptions = new List<AuthorizationHeaderProviderOptions>();
@@ -456,6 +712,7 @@ namespace Microsoft.Identity.Web.Test
                         {
                             AuthorizationHeaderValue = isRetry ? "CustomBound second-token" : "CustomBound first-token",
                             BindingCertificate = isRetry ? secondCertificate : firstCertificate,
+                            Metadata = isRetry ? secondMetadata : firstMetadata,
                         });
                 });
             var observedHeaders = new List<string?>();
@@ -506,6 +763,9 @@ namespace Microsoft.Identity.Web.Test
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             Assert.Equal(new string?[] { null, claims }, capturedClaims);
             Assert.Equal(new[] { "CustomBound first-token", "CustomBound second-token" }, observedHeaders);
+            Assert.Same(secondMetadata, response.GetIdWebAuthenticationInfo()?.TokenAcquisitionMetadata);
+            Assert.Null(response.GetIdWebAuthenticationInfo()?.TokenAcquisitionMetadata?.CertificateThumbprint256);
+            Assert.Equal(secondCertificate.GetCertHashString(HashAlgorithmName.SHA256), response.GetIdWebAuthenticationInfo()?.MtlsCertificateThumbprint256);
             Assert.NotSame(capturedOptions[0].AcquireTokenOptions, capturedOptions[1].AcquireTokenOptions);
             Assert.Same(request, capturedOptions[0].AcquireTokenOptions.GetHttpRequestMessage());
             var retryRequest = capturedOptions[1].AcquireTokenOptions.GetHttpRequestMessage();
@@ -1034,6 +1294,7 @@ namespace Microsoft.Identity.Web.Test
 
             // Verify authorization header was set on the request
             Assert.Equal("MTLS_POP test-bound-token", mockMtlsHandler.ActualRequestMessage.Headers.GetValues("Authorization").First());
+            Assert.Equal(testCertificate.GetCertHashString(HashAlgorithmName.SHA256), response.GetIdWebAuthenticationInfo()?.MtlsCertificateThumbprint256);
         }
 
         [Theory]

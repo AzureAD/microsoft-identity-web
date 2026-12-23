@@ -278,11 +278,10 @@ public class ShrPopValidationTests : IClassFixture<PopSidecarApiFactory>
     public async Task Validate_WithValidBearerToken_Returns200_AndProtocolBearerAsync()
     {
         // Arrange (hard constraint: the Bearer path must keep working, unchanged, through the new
-        // [Bearer, PoP] policy). A plain app-only access token - NO SHR wrapper - signed by the key the
-        // mock IdP publishes via JWKS, presented under the Bearer scheme.
-        string accessToken = PopTestCrypto.CreateAccessToken(
-            PopTestCrypto.TestIssuer, PopTestCrypto.TestAudience, DateTime.UtcNow.AddMinutes(10),
-            PopTestCrypto.PopSigningKey, PopTestCrypto.PopKeyId);
+        // [Bearer, PoP] policy). A plain app-only access token - NO SHR wrapper and no cnf - signed by the
+        // key the mock IdP publishes via JWKS, presented under the Bearer scheme.
+        string accessToken = PopTestCrypto.CreateAccessTokenWithoutCnf(
+            PopTestCrypto.TestIssuer, PopTestCrypto.TestAudience, DateTime.UtcNow.AddMinutes(10));
         var client = _factory.CreateClient();
 
         var request = new HttpRequestMessage(HttpMethod.Get, "/Validate");
@@ -299,6 +298,118 @@ public class ShrPopValidationTests : IClassFixture<PopSidecarApiFactory>
         Assert.Equal(accessToken, result.Token);
         Assert.NotNull(result.Claims);
     }
+
+    [Fact]
+    public async Task Validate_WithKeyBoundTokenUsingBearerScheme_ReturnsUnauthorizedAsync()
+    {
+        // Arrange: an access token carrying a cnf claim must be presented with the PoP scheme.
+        string accessToken = PopTestCrypto.CreateAccessToken(
+            PopTestCrypto.TestIssuer, PopTestCrypto.TestAudience, DateTime.UtcNow.AddMinutes(10),
+            PopTestCrypto.PopSigningKey, PopTestCrypto.PopKeyId);
+        var client = _factory.CreateClient();
+
+        var request = new HttpRequestMessage(HttpMethod.Get, "/Validate");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+
+        // Act
+        var response = await client.SendAsync(request);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Contains("Bearer", response.Headers.WwwAuthenticate.ToString(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Validate_WithKeyBoundTokenUsingBearerScheme_OnAuthorizationHeaderEndpoint_ReturnsUnauthorizedAsync()
+    {
+        // Arrange: the cnf restriction applies to every endpoint authenticated with the Bearer scheme.
+        string accessToken = PopTestCrypto.CreateAccessToken(
+            PopTestCrypto.TestIssuer, PopTestCrypto.TestAudience, DateTime.UtcNow.AddMinutes(10),
+            PopTestCrypto.PopSigningKey, PopTestCrypto.PopKeyId);
+        var client = _factory.CreateClient();
+
+        var request = new HttpRequestMessage(HttpMethod.Get, "/AuthorizationHeader/test-api");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+
+        // Act
+        var response = await client.SendAsync(request);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Theory]
+    [MemberData(nameof(NonAppOnlyTokenClaims))]
+    public async Task Validate_WithNonAppOnlyEmbeddedTokenShapes_ReturnsUnauthorizedAsync(Dictionary<string, object> claims)
+    {
+        // Arrange: a fully valid, cnf-bound SHR whose embedded token is not recognizably app-only.
+        string accessToken = PopTestCrypto.CreateAccessTokenWithClaims(
+            PopTestCrypto.TestIssuer, PopTestCrypto.TestAudience, DateTime.UtcNow.AddMinutes(10),
+            claims, PopTestCrypto.PopSigningKey, PopTestCrypto.PopKeyId);
+        string shr = PopTestCrypto.CreateSignedHttpRequest(
+            accessToken, ArmMethod, ArmUri, PopTestCrypto.PopSigningKey, PopTestCrypto.PopKeyId);
+        var client = _factory.CreateClient();
+
+        // Act
+        var response = await client.SendAsync(BuildPopRequest(shr, ArmUri, ArmMethod));
+
+        // Assert
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Validate_WithAppOnlyEmbeddedTokenWithoutIdtyp_Returns200_AndProtocolPoPAsync()
+    {
+        // Arrange: tenants that do not emit the optional idtyp claim still issue app tokens with sub == oid.
+        var claims = new Dictionary<string, object>
+        {
+            ["sub"] = "11111111-1111-1111-1111-111111111111",
+            ["oid"] = "11111111-1111-1111-1111-111111111111",
+            ["appid"] = PopTestCrypto.TestAudience,
+            ["roles"] = new[] { "Sidecar.Access" },
+        };
+        string accessToken = PopTestCrypto.CreateAccessTokenWithClaims(
+            PopTestCrypto.TestIssuer, PopTestCrypto.TestAudience, DateTime.UtcNow.AddMinutes(10),
+            claims, PopTestCrypto.PopSigningKey, PopTestCrypto.PopKeyId);
+        string shr = PopTestCrypto.CreateSignedHttpRequest(
+            accessToken, ArmMethod, ArmUri, PopTestCrypto.PopSigningKey, PopTestCrypto.PopKeyId);
+        var client = _factory.CreateClient();
+
+        // Act
+        var response = await client.SendAsync(BuildPopRequest(shr, ArmUri, ArmMethod));
+
+        // Assert
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var result = await response.Content.ReadFromJsonAsync<ValidateAuthorizationHeaderResult>(s_webOptions);
+        Assert.NotNull(result);
+        Assert.Equal("PoP", result!.Protocol);
+    }
+
+    public static TheoryData<Dictionary<string, object>> NonAppOnlyTokenClaims() => new()
+    {
+        // User token without idtyp or scp.
+        new Dictionary<string, object>
+        {
+            ["sub"] = "33333333-3333-3333-3333-333333333333",
+            ["oid"] = "22222222-2222-2222-2222-222222222222",
+            ["upn"] = "user@contoso.com",
+            ["roles"] = new[] { "Sidecar.Access" },
+        },
+        // scp emitted as a JSON array.
+        new Dictionary<string, object>
+        {
+            ["sub"] = "11111111-1111-1111-1111-111111111111",
+            ["oid"] = "11111111-1111-1111-1111-111111111111",
+            ["scp"] = new[] { "user_impersonation" },
+        },
+        // idtyp emitted with a non-string value.
+        new Dictionary<string, object>
+        {
+            ["sub"] = "11111111-1111-1111-1111-111111111111",
+            ["oid"] = "11111111-1111-1111-1111-111111111111",
+            ["idtyp"] = new[] { "app" },
+        },
+    };
 
     [Fact]
     public async Task Validate_WithRoleFreeAppOnlyBearerToken_Returns200_AndProtocolBearerAsync()

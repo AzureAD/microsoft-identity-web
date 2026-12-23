@@ -85,17 +85,23 @@ namespace Microsoft.Identity.Web.Tests
             var received = new List<(string Header, string? Thumbprint)>();
             var builder = WebApplication.CreateBuilder();
             builder.Logging.ClearProviders();
-            builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0, listen =>
+            builder.WebHost.ConfigureKestrel(options =>
+            {
+                options.Limits.RequestHeadersTimeout = TimeSpan.FromSeconds(20);
+                options.Listen(IPAddress.Loopback, 0, listen =>
                     listen.UseHttps(https =>
                     {
+                        https.HandshakeTimeout = TimeSpan.FromSeconds(20);
                         https.ServerCertificate = serverCertificate;
                         https.ClientCertificateMode = ClientCertificateMode.RequireCertificate;
                         https.ClientCertificateValidation = (certificate, _, _) =>
                             certificate.Thumbprint == firstCertificate.Thumbprint || certificate.Thumbprint == secondCertificate.Thumbprint;
-                    })));
+                    }));
+            });
             await using var server = builder.Build();
             server.Run(async context =>
                 {
+                    await context.Request.Body.CopyToAsync(Stream.Null, context.RequestAborted);
                     var certificate = await context.Connection.GetClientCertificateAsync();
                     string header = context.Request.Headers.Authorization.ToString();
                     received.Add((header, certificate?.Thumbprint));
@@ -236,6 +242,7 @@ namespace Microsoft.Identity.Web.Tests
         {
             var handler = new HttpClientHandler
             {
+                UseProxy = false,
                 ClientCertificateOptions = ClientCertificateOption.Manual,
                 ServerCertificateCustomValidationCallback = (_, received, _, _) => received?.Thumbprint == serverCertificate.Thumbprint,
             };
