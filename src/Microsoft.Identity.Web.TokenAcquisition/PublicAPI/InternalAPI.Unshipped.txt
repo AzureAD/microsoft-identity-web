@@ -1,3 +1,1 @@
 #nullable enable
-Microsoft.Identity.Web.HttpResponseAuthenticationInfo.HttpResponseAuthenticationInfo(string? mtlsCertificateThumbprint256, Microsoft.Identity.Abstractions.TokenAcquisitionMetadata? tokenAcquisitionMetadata) -> void
-static Microsoft.Identity.Web.HttpResponseMessageAuthenticationExtensions.SetAuthenticationInfo(System.Net.Http.HttpResponseMessage! response, Microsoft.Identity.Web.HttpResponseAuthenticationInfo! info) -> void
