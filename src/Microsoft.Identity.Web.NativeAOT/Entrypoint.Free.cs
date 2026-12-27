@@ -9,6 +9,16 @@ namespace Microsoft.Identity.Web.NativeAOT;
 public static unsafe partial class Entrypoint
 {
     /// <summary>
+    /// Releases an owned validation result; a null pointer is permitted.
+    /// </summary>
+    /// <param name="validationResult">Owned result to release exactly once.</param>
+    [UnmanagedCallersOnly(EntryPoint = nameof(IdWebFreeValidationResult))]
+    public static void IdWebFreeValidationResult(NativeValidationResult* validationResult)
+    {
+        FreeResult(validationResult);
+    }
+
+    /// <summary>
     /// Releases an owned authorization header result; a null pointer is permitted.
     /// </summary>
     /// <param name="authorizationHeaderResult">Owned result to release exactly once.</param>

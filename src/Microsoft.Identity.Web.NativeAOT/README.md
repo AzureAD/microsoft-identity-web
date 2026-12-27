@@ -5,7 +5,8 @@
 > purposes only.
 
 A native shared library for C and C++ applications to acquire authorization
-headers and call downstream APIs using Microsoft.Identity.Web and MSAL.
+headers and call downstream APIs using Microsoft.Identity.Web and MSAL, as
+well as to perform a token validation.
 An installed .NET runtime is not required; the library includes compiled runtime
 code and still requires the target OS's TLS, cryptography and ICU dependencies.
 
@@ -100,6 +101,7 @@ result with the matching export. Synchronous exports return read-only
 | Downstream HTTP | `IdWebFreeDownstreamApiResult` |
 | Configuration/control | `IdWebFreeControlResult` |
 | Log message | `IdWebFreeLogMessageCallbackContext` |
+| Validation outcome | `IdWebFreeValidationResult` |
 
 The matching free exports release the allocation without wiping its contents.
 Alternatively, use `CoTaskMemFree` on Windows, `free` on Linux or C++
@@ -127,7 +129,9 @@ runtime faults are not recoverable input errors.
 
 Control results use integer `errorCode` values, not an enum:
 0 for success, 100 for configuration errors and 200 for logging callback
-errors. These codes are separate from operation HTTP status codes.
+errors. Metadata prefetch returns configuration error 100 while metadata retrieval
+is unavailable.
+These codes are separate from operation HTTP status codes.
 A failed logging drain does not permit releasing callback
 code or context.
 
@@ -166,15 +170,39 @@ The HTTP method is configured through the named service's `HttpMethod`.
 Copying overrides copies values and borrowed pointers, not the memory
 referenced by those pointers.
 
-`IdWebValidationResult` is a borrowed host-supplied exchange context. Its
+`IdWebValidationResult` can be an SDK-owned validation outcome or a borrowed
+host-supplied exchange context. Its
 first six fields, in order, are `httpResponseStatusCode`, `correlationId`,
 `errorDescription`, `wwwAuthenticate`, `subjectToken` and `subjectTokenType`.
-Its `reserved1` through `reserved16` are unused layout placeholders.
+Its remaining `reserved*` members are unused layout placeholders.
 The overrides likewise contain `reserved1` through `reserved8`. All reserved
 fields are ignored placeholders, not supported options or validation data.
-The facade exchanges `subjectToken` but does not perform inbound token
-validation or produce owned validation results. The host remains responsible
-for authenticating and authorizing the caller.
+Acquisition exchanges `subjectToken` but does not perform inbound token
+validation. The host remains responsible for authenticating and authorizing
+the caller.
+
+### Token-validation API
+
+| Export | Purpose |
+|---|---|
+| `IdWebValidate` | Synchronous token-validation entry point returning an owned result. |
+| `IdWebValidateAsync` | Callback-based token-validation entry point returning an owned result to completion. |
+| `IdWebPrefetchOpenIdConfigurationAsync` | OIDC metadata-prefetch entry point returning an owned control result to completion. |
+| `IdWebFreeValidationResult` | Frees an SDK-owned result and its embedded data; accepts NULL. |
+
+`IdWebValidationInput`, request headers, narrowing overrides, claims, error entries
+and error-code values define the native token-validation contract.
+Input fields and error-code declarations do
+not imply support for PoP, certificate validation or authorization.
+Validation-only configuration is not implemented; `IdWebConfigure` still uses
+the acquisition configuration and credential requirements above.
+
+The validation result exposes `authenticationScheme`, `subjectClaims`,
+`subjectClaimsCount`, `errors` and `errorCount`. Always use matching IdWeb headers
+and binaries. Only SDK-owned validation results may be freed with `IdWebFreeValidationResult`;
+host-owned contexts supplied for OBO remain borrowed.
+
+### Acquisition requests
 
 Named `DownstreamApis` entries use managed `DownstreamApiOptions`, including
 `AcquireTokenOptions` defaults. The shared native overrides provide scopes,

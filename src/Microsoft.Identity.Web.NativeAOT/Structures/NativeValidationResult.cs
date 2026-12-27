@@ -6,13 +6,13 @@ using System.Runtime.InteropServices;
 namespace Microsoft.Identity.Web.NativeAOT;
 
 /// <summary>
-/// Borrowed host-supplied validation context; the host remains responsible for inbound authentication and authorization.
+/// An owned validation outcome, or a borrowed host-authenticated context supplied to acquisition.
 /// </summary>
 [StructLayout(LayoutKind.Sequential)]
 public unsafe struct NativeValidationResult
 {
     /// <summary>
-    /// HTTP response status reported by the host's preceding authentication operation.
+    /// Validation HTTP status, or the host's preceding authentication status when used for acquisition.
     /// </summary>
     public int HttpResponseStatusCode;
 
@@ -32,7 +32,8 @@ public unsafe struct NativeValidationResult
     public byte* WWWAuthenticate;
 
     /// <summary>
-    /// Required zero-terminated UTF-8 compact JWT, parsed but not authenticated by the facade.
+    /// Validated subject token on success, or a host-authenticated compact JWT borrowed by acquisition.
+    /// Acquisition parses this token but does not authenticate it.
     /// </summary>
     public byte* SubjectToken;
 
@@ -52,19 +53,19 @@ public unsafe struct NativeValidationResult
     public byte* Reserved2;
 
     /// <summary>
-    /// Reserved; must be null.
+    /// Zero-terminated UTF-8 authentication scheme, or null when unavailable.
     /// </summary>
-    public byte* Reserved3;
+    public byte* AuthenticationScheme;
 
     /// <summary>
-    /// Reserved opaque pointer; must be null.
+    /// Subject claims, or null when unavailable.
     /// </summary>
-    public void* Reserved4;
+    public NativeClaim* SubjectClaims;
 
     /// <summary>
-    /// Reserved; must be zero.
+    /// Subject claim count.
     /// </summary>
-    public uint Reserved5;
+    public uint SubjectClaimsCount;
 
     /// <summary>
     /// Reserved opaque pointer; must be null.
@@ -102,22 +103,12 @@ public unsafe struct NativeValidationResult
     public void* Reserved12;
 
     /// <summary>
-    /// Reserved opaque pointer; must be null.
+    /// Error entries, or null when unavailable.
     /// </summary>
-    public void* Reserved13;
+    public NativeErrorEntry* Errors;
 
     /// <summary>
-    /// Reserved; must be zero.
+    /// Error entry count.
     /// </summary>
-    public uint Reserved14;
-
-    /// <summary>
-    /// Reserved; must be null.
-    /// </summary>
-    public byte** Reserved15;
-
-    /// <summary>
-    /// Reserved; must be zero.
-    /// </summary>
-    public uint Reserved16;
+    public uint ErrorCount;
 }

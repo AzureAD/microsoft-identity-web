@@ -1,5 +1,9 @@
 #nullable enable
 Microsoft.Identity.Web.NativeAOT.Entrypoint
+Microsoft.Identity.Web.NativeAOT.NativeClaim
+Microsoft.Identity.Web.NativeAOT.NativeClaim.Name -> byte*
+Microsoft.Identity.Web.NativeAOT.NativeClaim.NativeClaim() -> void
+Microsoft.Identity.Web.NativeAOT.NativeClaim.Value -> byte*
 Microsoft.Identity.Web.NativeAOT.NativeControlResult
 Microsoft.Identity.Web.NativeAOT.NativeControlResult.ErrorCode -> int
 Microsoft.Identity.Web.NativeAOT.NativeControlResult.ErrorDescription -> byte*
@@ -57,6 +61,38 @@ Microsoft.Identity.Web.NativeAOT.NativeDownstreamAuthorizationHeaderResult.LongR
 Microsoft.Identity.Web.NativeAOT.NativeDownstreamAuthorizationHeaderResult.Metadata -> byte*
 Microsoft.Identity.Web.NativeAOT.NativeDownstreamAuthorizationHeaderResult.NativeDownstreamAuthorizationHeaderResult() -> void
 Microsoft.Identity.Web.NativeAOT.NativeDownstreamAuthorizationHeaderResult.WWWAuthenticate -> byte*
+Microsoft.Identity.Web.NativeAOT.NativeErrorCode
+Microsoft.Identity.Web.NativeAOT.NativeErrorCode.CertificateDenied = 15 -> Microsoft.Identity.Web.NativeAOT.NativeErrorCode
+Microsoft.Identity.Web.NativeAOT.NativeErrorCode.CertificateExpired = 13 -> Microsoft.Identity.Web.NativeAOT.NativeErrorCode
+Microsoft.Identity.Web.NativeAOT.NativeErrorCode.CertificateInvalidSubject = 16 -> Microsoft.Identity.Web.NativeAOT.NativeErrorCode
+Microsoft.Identity.Web.NativeAOT.NativeErrorCode.CertificateNotYetValid = 14 -> Microsoft.Identity.Web.NativeAOT.NativeErrorCode
+Microsoft.Identity.Web.NativeAOT.NativeErrorCode.CertificateUnknown = 12 -> Microsoft.Identity.Web.NativeAOT.NativeErrorCode
+Microsoft.Identity.Web.NativeAOT.NativeErrorCode.CertificateUntrustedChain = 11 -> Microsoft.Identity.Web.NativeAOT.NativeErrorCode
+Microsoft.Identity.Web.NativeAOT.NativeErrorCode.InvalidAudience = 6 -> Microsoft.Identity.Web.NativeAOT.NativeErrorCode
+Microsoft.Identity.Web.NativeAOT.NativeErrorCode.InvalidIssuer = 7 -> Microsoft.Identity.Web.NativeAOT.NativeErrorCode
+Microsoft.Identity.Web.NativeAOT.NativeErrorCode.InvalidSignature = 8 -> Microsoft.Identity.Web.NativeAOT.NativeErrorCode
+Microsoft.Identity.Web.NativeAOT.NativeErrorCode.InvalidTokenFormat = 9 -> Microsoft.Identity.Web.NativeAOT.NativeErrorCode
+Microsoft.Identity.Web.NativeAOT.NativeErrorCode.MissingExpirationTime = 4 -> Microsoft.Identity.Web.NativeAOT.NativeErrorCode
+Microsoft.Identity.Web.NativeAOT.NativeErrorCode.MissingSigningToken = 10 -> Microsoft.Identity.Web.NativeAOT.NativeErrorCode
+Microsoft.Identity.Web.NativeAOT.NativeErrorCode.None = 0 -> Microsoft.Identity.Web.NativeAOT.NativeErrorCode
+Microsoft.Identity.Web.NativeAOT.NativeErrorCode.NotBeforeAfterExpires = 5 -> Microsoft.Identity.Web.NativeAOT.NativeErrorCode
+Microsoft.Identity.Web.NativeAOT.NativeErrorCode.Other = 1 -> Microsoft.Identity.Web.NativeAOT.NativeErrorCode
+Microsoft.Identity.Web.NativeAOT.NativeErrorCode.TokenExpired = 3 -> Microsoft.Identity.Web.NativeAOT.NativeErrorCode
+Microsoft.Identity.Web.NativeAOT.NativeErrorCode.TokenNotYetValid = 2 -> Microsoft.Identity.Web.NativeAOT.NativeErrorCode
+Microsoft.Identity.Web.NativeAOT.NativeErrorEntry
+Microsoft.Identity.Web.NativeAOT.NativeErrorEntry.ErrorCode -> int
+Microsoft.Identity.Web.NativeAOT.NativeErrorEntry.ErrorMessage -> byte*
+Microsoft.Identity.Web.NativeAOT.NativeErrorEntry.ErrorType -> byte*
+Microsoft.Identity.Web.NativeAOT.NativeErrorEntry.NativeErrorEntry() -> void
+Microsoft.Identity.Web.NativeAOT.NativeInboundPolicyOverride
+Microsoft.Identity.Web.NativeAOT.NativeInboundPolicyOverride.Audiences -> byte**
+Microsoft.Identity.Web.NativeAOT.NativeInboundPolicyOverride.AudiencesCount -> uint
+Microsoft.Identity.Web.NativeAOT.NativeInboundPolicyOverride.BasePolicyLabel -> byte*
+Microsoft.Identity.Web.NativeAOT.NativeInboundPolicyOverride.NativeInboundPolicyOverride() -> void
+Microsoft.Identity.Web.NativeAOT.NativeInboundPolicyOverride.ValidApplicationIds -> byte**
+Microsoft.Identity.Web.NativeAOT.NativeInboundPolicyOverride.ValidApplicationIdsCount -> uint
+Microsoft.Identity.Web.NativeAOT.NativeInboundPolicyOverride.ValidTenantIds -> byte**
+Microsoft.Identity.Web.NativeAOT.NativeInboundPolicyOverride.ValidTenantIdsCount -> uint
 Microsoft.Identity.Web.NativeAOT.NativeLogLevel
 Microsoft.Identity.Web.NativeAOT.NativeLogLevel.Critical = 5 -> Microsoft.Identity.Web.NativeAOT.NativeLogLevel
 Microsoft.Identity.Web.NativeAOT.NativeLogLevel.Debug = 1 -> Microsoft.Identity.Web.NativeAOT.NativeLogLevel
@@ -69,27 +105,40 @@ Microsoft.Identity.Web.NativeAOT.NativeLogMessageCallbackContext
 Microsoft.Identity.Web.NativeAOT.NativeLogMessageCallbackContext.Level -> int
 Microsoft.Identity.Web.NativeAOT.NativeLogMessageCallbackContext.Message -> byte*
 Microsoft.Identity.Web.NativeAOT.NativeLogMessageCallbackContext.NativeLogMessageCallbackContext() -> void
+Microsoft.Identity.Web.NativeAOT.NativeRequestHeader
+Microsoft.Identity.Web.NativeAOT.NativeRequestHeader.Name -> byte*
+Microsoft.Identity.Web.NativeAOT.NativeRequestHeader.NativeRequestHeader() -> void
+Microsoft.Identity.Web.NativeAOT.NativeRequestHeader.Value -> byte*
+Microsoft.Identity.Web.NativeAOT.NativeValidationInput
+Microsoft.Identity.Web.NativeAOT.NativeValidationInput.AdditionalHeaderValues -> Microsoft.Identity.Web.NativeAOT.NativeRequestHeader*
+Microsoft.Identity.Web.NativeAOT.NativeValidationInput.AdditionalHeaderValuesCount -> uint
+Microsoft.Identity.Web.NativeAOT.NativeValidationInput.AuthorizationHeader -> byte*
+Microsoft.Identity.Web.NativeAOT.NativeValidationInput.IdWebCorrelationId -> byte*
+Microsoft.Identity.Web.NativeAOT.NativeValidationInput.InboundPolicyOverrides -> Microsoft.Identity.Web.NativeAOT.NativeInboundPolicyOverride*
+Microsoft.Identity.Web.NativeAOT.NativeValidationInput.InboundPolicyOverridesCount -> uint
+Microsoft.Identity.Web.NativeAOT.NativeValidationInput.NativeValidationInput() -> void
+Microsoft.Identity.Web.NativeAOT.NativeValidationInput.OriginalMethodHeader -> byte*
+Microsoft.Identity.Web.NativeAOT.NativeValidationInput.OriginalUriHeader -> byte*
+Microsoft.Identity.Web.NativeAOT.NativeValidationInput.XForwardedForHeader -> byte*
 Microsoft.Identity.Web.NativeAOT.NativeValidationResult
+Microsoft.Identity.Web.NativeAOT.NativeValidationResult.AuthenticationScheme -> byte*
 Microsoft.Identity.Web.NativeAOT.NativeValidationResult.CorrelationId -> byte*
+Microsoft.Identity.Web.NativeAOT.NativeValidationResult.ErrorCount -> uint
 Microsoft.Identity.Web.NativeAOT.NativeValidationResult.ErrorDescription -> byte*
+Microsoft.Identity.Web.NativeAOT.NativeValidationResult.Errors -> Microsoft.Identity.Web.NativeAOT.NativeErrorEntry*
 Microsoft.Identity.Web.NativeAOT.NativeValidationResult.HttpResponseStatusCode -> int
 Microsoft.Identity.Web.NativeAOT.NativeValidationResult.NativeValidationResult() -> void
 Microsoft.Identity.Web.NativeAOT.NativeValidationResult.Reserved1 -> byte*
 Microsoft.Identity.Web.NativeAOT.NativeValidationResult.Reserved10 -> void*
 Microsoft.Identity.Web.NativeAOT.NativeValidationResult.Reserved11 -> uint
 Microsoft.Identity.Web.NativeAOT.NativeValidationResult.Reserved12 -> void*
-Microsoft.Identity.Web.NativeAOT.NativeValidationResult.Reserved13 -> void*
-Microsoft.Identity.Web.NativeAOT.NativeValidationResult.Reserved14 -> uint
-Microsoft.Identity.Web.NativeAOT.NativeValidationResult.Reserved15 -> byte**
-Microsoft.Identity.Web.NativeAOT.NativeValidationResult.Reserved16 -> uint
 Microsoft.Identity.Web.NativeAOT.NativeValidationResult.Reserved2 -> byte*
-Microsoft.Identity.Web.NativeAOT.NativeValidationResult.Reserved3 -> byte*
-Microsoft.Identity.Web.NativeAOT.NativeValidationResult.Reserved4 -> void*
-Microsoft.Identity.Web.NativeAOT.NativeValidationResult.Reserved5 -> uint
 Microsoft.Identity.Web.NativeAOT.NativeValidationResult.Reserved6 -> void*
 Microsoft.Identity.Web.NativeAOT.NativeValidationResult.Reserved7 -> uint
 Microsoft.Identity.Web.NativeAOT.NativeValidationResult.Reserved8 -> byte*
 Microsoft.Identity.Web.NativeAOT.NativeValidationResult.Reserved9 -> void*
+Microsoft.Identity.Web.NativeAOT.NativeValidationResult.SubjectClaims -> Microsoft.Identity.Web.NativeAOT.NativeClaim*
+Microsoft.Identity.Web.NativeAOT.NativeValidationResult.SubjectClaimsCount -> uint
 Microsoft.Identity.Web.NativeAOT.NativeValidationResult.SubjectToken -> byte*
 Microsoft.Identity.Web.NativeAOT.NativeValidationResult.SubjectTokenType -> byte*
 Microsoft.Identity.Web.NativeAOT.NativeValidationResult.WWWAuthenticate -> byte*
@@ -103,8 +152,12 @@ static Microsoft.Identity.Web.NativeAOT.Entrypoint.IdWebFreeControlResult(Micros
 static Microsoft.Identity.Web.NativeAOT.Entrypoint.IdWebFreeDownstreamApiResult(Microsoft.Identity.Web.NativeAOT.NativeDownstreamApiResult* downstreamApiResult) -> void
 static Microsoft.Identity.Web.NativeAOT.Entrypoint.IdWebFreeDownstreamAuthorizationHeaderResult(Microsoft.Identity.Web.NativeAOT.NativeDownstreamAuthorizationHeaderResult* authorizationHeaderResult) -> void
 static Microsoft.Identity.Web.NativeAOT.Entrypoint.IdWebFreeLogMessageCallbackContext(Microsoft.Identity.Web.NativeAOT.NativeLogMessageCallbackContext* callbackContext) -> void
+static Microsoft.Identity.Web.NativeAOT.Entrypoint.IdWebFreeValidationResult(Microsoft.Identity.Web.NativeAOT.NativeValidationResult* validationResult) -> void
 static Microsoft.Identity.Web.NativeAOT.Entrypoint.IdWebGetAuthorizationHeader(Microsoft.Identity.Web.NativeAOT.NativeValidationResult* validationResult, Microsoft.Identity.Web.NativeAOT.NativeDownstreamAuthorizationHeaderInput* downstreamApiInput, byte* downstreamApiName) -> Microsoft.Identity.Web.NativeAOT.NativeDownstreamAuthorizationHeaderResult*
 static Microsoft.Identity.Web.NativeAOT.Entrypoint.IdWebGetAuthorizationHeaderAsync(Microsoft.Identity.Web.NativeAOT.NativeValidationResult* validationResult, Microsoft.Identity.Web.NativeAOT.NativeDownstreamAuthorizationHeaderInput* downstreamApiInput, byte* downstreamApiName, delegate* unmanaged<Microsoft.Identity.Web.NativeAOT.NativeDownstreamAuthorizationHeaderResult*, void*, void> callback, void* callerContext) -> void
 static Microsoft.Identity.Web.NativeAOT.Entrypoint.IdWebGetAuthorizationHeaderUnauthenticated(Microsoft.Identity.Web.NativeAOT.NativeDownstreamAuthorizationHeaderInput* downstreamApiInput, byte* downstreamApiName) -> Microsoft.Identity.Web.NativeAOT.NativeDownstreamAuthorizationHeaderResult*
 static Microsoft.Identity.Web.NativeAOT.Entrypoint.IdWebGetAuthorizationHeaderUnauthenticatedAsync(Microsoft.Identity.Web.NativeAOT.NativeDownstreamAuthorizationHeaderInput* downstreamApiInput, byte* downstreamApiName, delegate* unmanaged<Microsoft.Identity.Web.NativeAOT.NativeDownstreamAuthorizationHeaderResult*, void*, void> callback, void* callerContext) -> void
+static Microsoft.Identity.Web.NativeAOT.Entrypoint.IdWebPrefetchOpenIdConfigurationAsync(uint timeoutInSeconds, delegate* unmanaged<Microsoft.Identity.Web.NativeAOT.NativeControlResult*, void*, void> completionCallback, void* nativeContext) -> void
 static Microsoft.Identity.Web.NativeAOT.Entrypoint.IdWebUnassignLogMessageCallback() -> Microsoft.Identity.Web.NativeAOT.NativeControlResult*
+static Microsoft.Identity.Web.NativeAOT.Entrypoint.IdWebValidate(Microsoft.Identity.Web.NativeAOT.NativeValidationInput* input) -> Microsoft.Identity.Web.NativeAOT.NativeValidationResult*
+static Microsoft.Identity.Web.NativeAOT.Entrypoint.IdWebValidateAsync(Microsoft.Identity.Web.NativeAOT.NativeValidationInput* input, delegate* unmanaged<Microsoft.Identity.Web.NativeAOT.NativeValidationResult*, void*, void> completionCallback, void* nativeContext) -> void
