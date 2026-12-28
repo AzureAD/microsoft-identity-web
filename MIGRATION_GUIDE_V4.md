@@ -60,6 +60,23 @@ Rationale: Provide one flexible credential that toggles user/app/agent scenarios
 
 ## 4. Azure Credential Modernization
 
+### Credential ownership in versions with WithOptions
+
+The v4.0 examples below describe the original mutable-options API. When upgrading to a version
+that exposes `WithOptions(...)`, prefer a client-owned snapshot instead:
+
+```csharp
+var appCredential = credential.WithOptions(
+    new Microsoft.Identity.Abstractions.AuthorizationHeaderProviderOptions { RequestAppToken = true });
+var userCredential = credential.WithOptions(
+    new Microsoft.Identity.Abstractions.AuthorizationHeaderProviderOptions { RequestAppToken = false });
+```
+
+Pass the appropriate configured credential to each Azure SDK client. Do not toggle a shared
+credential's `Options` between user, app, or agent identities after constructing clients.
+Each DI resolution now receives a separate credential, but explicitly sharing the legacy mutable
+credential still shares its configuration. See the [Azure SDK guide](docs/calling-downstream-apis/azure-sdks.md#credential-ownership-and-configuration).
+
 ### Credential Evolution
 
 | Historical | Role | v4 Status | Action |
@@ -352,10 +369,10 @@ An analyzer (planned rules IDW4001–IDW4009) will provide automated diagnostics
 | Question | Answer |
 |----------|--------|
 | Will 3.x still receive updates? | Only critical/security fixes per support policy. |
-| Do I need separate credentials per token type? | No—toggle `Options.RequestAppToken` or agent identity helpers. |
+| Do I need separate credentials per token type? | Yes, when clients use different identities. Create one configured credential per client configuration with `WithOptions(...)`; do not toggle `Options.RequestAppToken` on a credential shared by clients. Each DI resolution of `MicrosoftIdentityTokenCredential` now has its own options, so configuring one resolution does not configure another. |
 | Is behavior of token acquisition changed? | No intentional semantic changes; report regressions. |
 | Can I temporarily keep obsolete types? | Yes in v4; plan removal in a future major version. |
-| How do I switch auth scheme? | Set `credential.Options.AcquireTokenOptions.AuthenticationOptionsName`. |
+| How do I switch auth scheme? | Set `AcquireTokenOptions.AuthenticationOptionsName` in the options passed to `WithOptions(...)`. |
 
 ---
 

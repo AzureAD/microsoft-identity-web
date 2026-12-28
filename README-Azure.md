@@ -9,12 +9,15 @@ This package enables ASP.NET Core web apps and web APIs to use the Azure SDKs wi
 - **MicrosoftIdentityTokenCredential** - Provides seamless integration between Microsoft.Identity.Web and Azure SDK's TokenCredential, enabling your application to use Azure services with Microsoft Entra ID (formerly Azure Active Directory) authentication.
 - Supports both user delegated and application permission scenarios
 - Works with the standard Azure SDK authentication flow
-- Is Scoped (injected for each request, which means credendials can be different at each request.)
+- Is transient: each dependency-injection resolution receives its own credential and mutable options.
+- Provides `WithOptions(...)` to create client-owned credentials with isolated acquisition configuration.
 
 ## Installation
 
 ```sh
 dotnet add package Microsoft.Identity.Web.Azure
+```
+
 ## Usage
 
 ### Basic setup
@@ -45,18 +48,26 @@ public void ConfigureServices(IServiceCollection services)
 ### Using with Azure SDK clients
 
 Once registered, the MicrosoftIdentityAzureTokenCredential can be injected directly into your controllers or services:
+Use `WithOptions(...)` before constructing each Azure SDK client. Do not share a mutable
+credential across clients with different user, application, or agent identities.
+See [credential ownership and configuration](docs/calling-downstream-apis/azure-sdks.md#credential-ownership-and-configuration).
+
 // Direct injection into a controller or Razor Page
 
 ```csharp
+using Azure.Core;
+using Microsoft.Identity.Abstractions;
+
 [Authorize]
 public class BlobController : Controller
 {
-    private readonly MicrosoftIdentityTokenCredential _tokenCredential;
+    private readonly TokenCredential _tokenCredential;
 
     public BlobController(
         MicrosoftIdentityTokenCredential tokenCredential)
     {
-        _tokenCredential = tokenCredential;
+        _tokenCredential = tokenCredential.WithOptions(
+            new AuthorizationHeaderProviderOptions { RequestAppToken = true });
     }
 
     [HttpGet]
@@ -64,9 +75,7 @@ public class BlobController : Controller
     {
         try
         {
-            // If you want to have get a blob on behalf of the app itself.
-            _tokenCredential.Options.RequestAppToken = true;
-            BlobContainerClient containerClient = new BlobContainerClient(new Uri($"https://storageaccountname.blob.core.windows.net/{containername}"), _microsoftIdentityTokenCredential);
+            BlobContainerClient containerClient = new BlobContainerClient(new Uri($"https://storageaccountname.blob.core.windows.net/{containerName}"), _tokenCredential);
 
             var blobClient = containerClient.GetBlobClient(blobName);
 
@@ -87,23 +96,28 @@ public class BlobController : Controller
             return StatusCode(500, $"Error accessing blob: {ex.Message}");
         }
     }
+}
 ```
 
 For Razor Pages, you can similarly inject the client directly:
 
 ```csharp
+using Azure.Core;
+using Microsoft.Identity.Abstractions;
+
 public class BlobModel : PageModel
 {
-    private readonly MicrosoftIdentityTokenCredential _tokenCredential;
+    private readonly TokenCredential _tokenCredential;
 
     public BlobModel(MicrosoftIdentityTokenCredential tokenCredential)
     {
-        _tokenCredential = tokenCredential;
+        _tokenCredential = tokenCredential.WithOptions(
+            new AuthorizationHeaderProviderOptions { RequestAppToken = false });
     }
 
     public async Task<IActionResult> OnGetAsync(string containerName, string blobName)
     {
-        BlobContainerClient containerClient = new BlobContainerClient(new Uri($"https://storageaccountname.blob.core.windows.net/{containername}"), _microsoftIdentityTokenCredential);
+        BlobContainerClient containerClient = new BlobContainerClient(new Uri($"https://storageaccountname.blob.core.windows.net/{containerName}"), _tokenCredential);
         // ...rest of the implementation
     }
 }
@@ -111,19 +125,10 @@ public class BlobModel : PageModel
 
 ### How does this differ
 
-The Azure SDK guidance proposes to set Azure clients as singletons at stardup (so likely app only credentials). MicrosoftIdentityTokenCredential enables you to have one credential at each request, with user context, tenant, long running process, and all the flexibility that Microsoft.Identity.Web bring. 
-
-```csharp
-    // Register Azure services
-    services.AddAzureClients(builder =>
-    {
-        // Use the Microsoft Identity credential for all Azure clients
-        builder.UseCredential(sp => sp.GetRequiredService<TokenCredential>());
-        // Configure Azure Blob Storage client
-        builder.AddBlobServiceClient(new Uri("https://your-storage-account.blob.core.windows.net"));
-        // Add other Azure clients as needed
-    });
-```
+Azure SDK clients are usually reused, but the token-acquisition dependencies and delegated user
+context can be scoped to a request. Transient credential registration does not make those
+dependencies safe to capture in a singleton client. Reuse clients only within the lifetime of
+their dependencies and configure a separate `WithOptions(...)` credential for each identity.
 
 ### Advanced scenarios
 
@@ -141,14 +146,19 @@ You can customize the token acquisition behavior:
 // Configure additional options
 tokenCredential.Options.AcquireTokenOptions.CorrelationId = Guid.NewGuid();
 tokenCredential.Options.AcquireTokenOptions.Tenant = "GUID";
+var configuredCredential = tokenCredential.WithOptions(tokenCredential.Options);
+```
+
+Configure legacy `Options` only before creating the client-owned snapshot. Later changes to
+the original options do not affect `configuredCredential`.
 
 ## Credential Status (v4)
 
 | Credential | Status | Guidance |
 |------------|--------|----------|
-| `MicrosoftIdentityTokenCredential` | Recommended | Unified credential for user, app, and agent scenarios. Configure via `Options` (e.g., `RequestAppToken`, `WithAgentIdentity`). |
+| `MicrosoftIdentityTokenCredential` | Recommended | Create a separate `WithOptions(...)` credential for each user, app, or agent identity before constructing the Azure SDK client. |
 | `TokenAcquirerTokenCredential` | Obsolete | Replace with `MicrosoftIdentityTokenCredential`. See [migration guide](https://aka.ms/ms-id-web/v3-to-v4). |
-| `TokenAcquirerAppTokenCredential` | Obsolete | Replace with `MicrosoftIdentityTokenCredential` (`Options.RequestAppToken = true`). See [migration guide](https://aka.ms/ms-id-web/v3-to-v4). |
+| `TokenAcquirerAppTokenCredential` | Obsolete | Replace with `MicrosoftIdentityTokenCredential.WithOptions(new AuthorizationHeaderProviderOptions { RequestAppToken = true })`. See [migration guide](https://aka.ms/ms-id-web/v3-to-v4). |
 
 ## Integration with Azure SDKs
 

@@ -6,6 +6,11 @@
 - Preserve caller-supplied in-memory certificates during authentication recovery so subsequent token requests can reuse them. See [#4153](https://github.com/AzureAD/microsoft-identity-web/pull/4153).
 - Return Blazor users to the original page and query string after consent instead of redirecting them to the application root. See [#4143](https://github.com/AzureAD/microsoft-identity-web/pull/4143).
 
+### Behavior changes
+- `AddMicrosoftIdentityAzureTokenCredential()` now registers `MicrosoftIdentityTokenCredential` as transient instead of scoped, so each dependency-injection resolution receives its own credential and options. Code that configures `credential.Options` in one resolution and expects another resolution in the same scope to observe that configuration must now share the instance explicitly or configure each credential. Resolving the credential from the root provider is no longer allowed when scope validation is enabled.
+- Add `MicrosoftIdentityTokenCredential.WithOptions(AuthorizationHeaderProviderOptions)`, which returns a credential with an isolated snapshot of the acquisition options. Use a separate configured credential for each delegated, app-only, or agent identity. A credential instance that you share explicitly remains mutable, so changing its `Options` affects every client that uses it.
+- When logging is configured, `MicrosoftIdentityTokenCredential` logs a warning if `Options.RequestAppToken` changes after the credential has acquired a token. See [Credential ownership and configuration](docs/calling-downstream-apis/azure-sdks.md#credential-ownership-and-configuration).
+
 ### Entra Sidecar
 - Limit the token cache to 64 MiB and token acquisition and downstream API calls to a combined 1,000 requests per second by default. Excess requests return HTTP 429. Configure these limits with `Sidecar:TokenCacheSizeLimitBytes` and `Sidecar:TokenAcquisitionPermitLimit`. See [#4189](https://github.com/AzureAD/microsoft-identity-web/pull/4189).
 - Outside Development, accept only `127.0.0.1` and `::1` as loopback callers after normalizing IPv4-mapped addresses. `/healthz` remains exempt. See [#4184](https://github.com/AzureAD/microsoft-identity-web/pull/4184).
