@@ -80,12 +80,48 @@ app.Run();
 
 ## Using MicrosoftIdentityTokenCredential
 
+### Credential ownership and configuration
+
+`AddMicrosoftIdentityAzureTokenCredential()` registers a transient credential, so each
+dependency-injection resolution receives its own mutable options. Existing code that configures
+`credential.Options` continues to work, but explicitly sharing that mutable credential also shares
+its identity selection. Do not change those options after passing the credential to a client.
+When logging is configured, the credential logs a warning (event ID 700,
+`AzureCredentialTokenModeChanged`) the first time `Options.RequestAppToken` differs from the value
+used by an earlier token acquisition on the same instance. The warning cannot detect a change made
+before the credential's first acquisition, so treat it as a diagnostic, not as protection.
+
+Prefer `WithOptions(...)` when constructing an Azure SDK client. It returns a `TokenCredential`
+with a snapshot of the acquisition configuration, including its user/app mode, authentication
+scheme, managed identity, and option dictionaries. Later changes to the supplied options or the
+original credential do not reconfigure existing clients. Values stored inside `ExtraParameters`
+must themselves be immutable. Values that token acquisition writes back to its options, such as an
+automatically generated long-running web API session key, are not retained or exposed by a
+configured credential. Supply a stable `LongRunningWebApiSessionKey`, or call the token-acquisition
+API directly when you need that value.
+
+Create separate configured credentials for delegated, app-only, and agent identities:
+
+```csharp
+using Microsoft.Identity.Abstractions;
+
+var userCredential = credential.WithOptions(
+    new AuthorizationHeaderProviderOptions { RequestAppToken = false });
+var appCredential = credential.WithOptions(
+    new AuthorizationHeaderProviderOptions { RequestAppToken = true });
+```
+
+Changing the DI lifetime does not make an explicitly shared mutable credential safe.
+Use the configured credentials above when clients with different identities coexist.
+
 ### Inject and Use with Azure SDK Clients
 
 This code sample shows how to use MicrosoftIdentityTokenCredential with the Blob Storage. The same principle applies to all Azure SDKs
 
 ```csharp
 using Azure.Storage.Blobs;
+using Azure.Core;
+using Microsoft.Identity.Abstractions;
 using Microsoft.Identity.Web;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -93,14 +129,14 @@ using Microsoft.AspNetCore.Mvc;
 [Authorize]
 public class StorageController : Controller
 {
-    private readonly MicrosoftIdentityTokenCredential _credential;
+    private readonly TokenCredential _credential;
     private readonly IConfiguration _configuration;
     
     public StorageController(
         MicrosoftIdentityTokenCredential credential,
         IConfiguration configuration)
     {
-        _credential = credential;
+        _credential = credential.WithOptions(new AuthorizationHeaderProviderOptions());
         _configuration = configuration;
     }
     
@@ -132,21 +168,24 @@ Call Azure services on behalf of signed-in user.
 
 ```csharp
 using Azure.Storage.Blobs;
+using Azure.Core;
+using Microsoft.Identity.Abstractions;
 using Microsoft.Identity.Web;
 
 [Authorize]
 public class FileController : Controller
 {
-    private readonly MicrosoftIdentityTokenCredential _credential;
+    private readonly TokenCredential _credential;
     
     public FileController(MicrosoftIdentityTokenCredential credential)
     {
-        _credential = credential;
+        _credential = credential.WithOptions(
+            new AuthorizationHeaderProviderOptions { RequestAppToken = false });
     }
     
     public async Task<IActionResult> UploadFile(IFormFile file)
     {
-        // Credential will automatically acquire delegated token
+        // This configured credential always requests delegated tokens.
         var blobClient = new BlobServiceClient(
             new Uri("https://myaccount.blob.core.windows.net"),
             _credential);
@@ -170,20 +209,21 @@ Call Azure services with application permissions (no user context).
 ### Configuration
 
 ```csharp
+using Azure.Core;
+using Microsoft.Identity.Abstractions;
+
 public class AzureService
 {
-    private readonly MicrosoftIdentityTokenCredential _credential;
+    private readonly TokenCredential _credential;
     
     public AzureService(MicrosoftIdentityTokenCredential credential)
     {
-        _credential = credential;
+        _credential = credential.WithOptions(
+            new AuthorizationHeaderProviderOptions { RequestAppToken = true });
     }
     
     public async Task<List<string>> ListBlobsAsync()
     {
-        // Configure credential for app-only token
-        _credential.Options.RequestAppToken = true;
-        
         var blobClient = new BlobServiceClient(
             new Uri("https://myaccount.blob.core.windows.net"),
             _credential);
@@ -219,8 +259,8 @@ class Program
         var sp = tokenAcquirerFactory.Build();
         
         // Get credential
-        var credential = sp.GetRequiredService<MicrosoftIdentityTokenCredential>();
-        credential.Options.RequestAppToken = true;
+        var credential = sp.GetRequiredService<MicrosoftIdentityTokenCredential>()
+            .WithOptions(new AuthorizationHeaderProviderOptions { RequestAppToken = true });
         
         // Use with Azure SDK
         var blobClient = new BlobServiceClient(
@@ -239,10 +279,11 @@ class Program
 
 ## Using with Agent Identities
 
-`MicrosoftIdentityTokenCredential` supports agent identities through the `Options` property:
+Configure agent identity options before creating a client-owned credential:
 
 ```csharp
 using Microsoft.Identity.Web;
+using Microsoft.Identity.Abstractions;
 
 public class AgentService
 {
@@ -255,13 +296,13 @@ public class AgentService
     
     public async Task<List<string>> ListBlobsForAgentAsync(string agentIdentity)
     {
-        // Configure for agent identity
-        _credential.Options.WithAgentIdentity(agentIdentity);
-        _credential.Options.RequestAppToken = true;
+        var options = new AuthorizationHeaderProviderOptions { RequestAppToken = true };
+        options.WithAgentIdentity(agentIdentity);
+        var agentCredential = _credential.WithOptions(options);
         
         var blobClient = new BlobServiceClient(
             new Uri("https://myaccount.blob.core.windows.net"),
-            _credential);
+            agentCredential);
         
         var container = blobClient.GetBlobContainerClient("agent-data");
         var blobs = new List<string>();
@@ -276,12 +317,13 @@ public class AgentService
     
     public async Task<string> GetSecretForAgentUserAsync(string agentIdentity, Guid userOid, string secretName)
     {
-        // Configure for agent user identity
-        _credential.Options.WithAgentUserIdentity(agentIdentity, userOid);
+        var options = new AuthorizationHeaderProviderOptions();
+        options.WithAgentUserIdentity(agentIdentity, userOid);
+        var agentCredential = _credential.WithOptions(options);
         
         var secretClient = new SecretClient(
             new Uri("https://myvault.vault.azure.net"),
-            _credential);
+            agentCredential);
         
         var secret = await secretClient.GetSecretAsync(secretName);
         return secret.Value.Value;
@@ -315,17 +357,19 @@ See [Agent Identities documentation](./AgentIdentities-Readme.md) for more detai
 ### Using System-Assigned Managed Identity
 
 ```csharp
-// No additional code needed!
-// When deployed to Azure, the credential automatically uses managed identity
+using Azure.Core;
+using Microsoft.Identity.Abstractions;
+
+// Uses the managed identity credential configuration above.
 
 public class StorageService
 {
-    private readonly MicrosoftIdentityTokenCredential _credential;
+    private readonly TokenCredential _credential;
     
     public StorageService(MicrosoftIdentityTokenCredential credential)
     {
-        _credential = credential;
-        _credential.Options.RequestAppToken = true;
+        _credential = credential.WithOptions(
+            new AuthorizationHeaderProviderOptions { RequestAppToken = true });
     }
     
     public async Task<List<string>> ListContainersAsync()
@@ -391,7 +435,12 @@ public class Startup
 
 ### 1. Reuse Azure SDK Clients
 
-Azure SDK clients are thread-safe and should be reused, but `MicrosoftIdentityTokenCredential` is a scoped service. You can't use it with AddAzureServices() which creates singletons.
+Reuse Azure SDK clients within the lifetime of their token-acquisition dependencies and identity.
+The transient credential registration does not make scoped dependencies safe for singleton clients.
+A credential, including one returned by `WithOptions(...)`, keeps its scoped token-acquisition
+dependencies. Do not resolve it from the root service provider, and do not capture it in singleton
+clients registered with `AddAzureClients(...)` or another singleton factory.
+Use `WithOptions(...)` before client construction to keep each client's acquisition configuration isolated.
 
 ### 2. Use Managed Identity in Production
 

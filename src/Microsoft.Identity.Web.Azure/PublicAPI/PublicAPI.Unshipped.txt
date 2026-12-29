@@ -1,1 +1,3 @@
 #nullable enable
+Microsoft.Identity.Web.MicrosoftIdentityTokenCredential.WithOptions(Microsoft.Identity.Abstractions.AuthorizationHeaderProviderOptions! options) -> Azure.Core.TokenCredential!
+Microsoft.Identity.Web.MicrosoftIdentityTokenCredential.MicrosoftIdentityTokenCredential(Microsoft.Identity.Abstractions.ITokenAcquirerFactory! tokenAcquirerFactory, Microsoft.Identity.Abstractions.IAuthenticationSchemeInformationProvider! authenticationSchemeInformationProvider, Microsoft.Extensions.Logging.ILogger<Microsoft.Identity.Web.MicrosoftIdentityTokenCredential!>! logger) -> void
