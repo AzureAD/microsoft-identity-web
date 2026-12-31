@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -28,6 +29,11 @@ internal sealed class NativeEnvironment : IDisposable
     private readonly NativeLogCallbacks _logging;
 
     internal NativeEnvironment(string json, string sectionName, NativeLogCallbacks logging)
+        : this(json, sectionName, logging, null)
+    {
+    }
+
+    internal NativeEnvironment(string json, string sectionName, NativeLogCallbacks logging, Func<HttpMessageHandler>? metadataHandler)
     {
         _logging = logging;
         Configuration = NativeConfigurationProvider.Parse(json);
@@ -95,6 +101,48 @@ internal sealed class NativeEnvironment : IDisposable
 
             ValidationPolicies = InboundValidationPolicy.Register(
                 services, selectedSection, "IdWeb.Native.Bearer.", enablePolicyExtensions: true);
+            var metadataClient = services.AddHttpClient("NativeValidationPolicy")
+                .SetHandlerLifetime(TimeSpan.FromMinutes(5))
+                .UseSocketsHttpHandler((handler, _) =>
+                {
+                    handler.AllowAutoRedirect = false;
+                    handler.UseCookies = false;
+                    handler.PooledConnectionLifetime = TimeSpan.FromMinutes(5);
+                });
+            if (metadataHandler is not null)
+            {
+                metadataClient.ConfigurePrimaryHttpMessageHandler(metadataHandler);
+            }
+
+            var metadata = selectedSection.Get<NativeMetadataOptions>() ?? new NativeMetadataOptions();
+            foreach (var section in selectedSection.GetSection("InboundPolicies").GetChildren())
+            {
+                // Binding validates policy values. The selected application controls startup and HTTP timeouts.
+                _ = section.Get<NativeMetadataOptions>();
+            }
+
+            if (metadata.RequestOidcMetadataTimeout is int requestTimeout && requestTimeout != 0)
+            {
+                if (requestTimeout is > 0 and <= int.MaxValue / 1000)
+                {
+                    metadataClient.ConfigureHttpClient(client => client.Timeout = TimeSpan.FromSeconds(requestTimeout));
+                }
+                else
+                {
+                    logging.Dispatch(Microsoft.Extensions.Logging.LogLevel.Warning, "RequestOidcMetadataTimeout is out of range. Using the default HTTP timeout.");
+                }
+            }
+
+            if (metadata.PrefetchOidcMetadata)
+            {
+                PrefetchTimeout = (uint)Math.Max(1, metadata.PrefetchOidcMetadataTimeout);
+            }
+
+            if (metadata.UseDistributedOidcMetadataCache == true)
+            {
+                ValidationConfigurationError = "Distributed OIDC metadata caching requires a registered distributed cache.";
+            }
+
             foreach (InboundValidationPolicy policy in ValidationPolicies)
             {
                 if (ApplicationNames.Contains(policy.Scheme))
@@ -102,7 +150,12 @@ internal sealed class NativeEnvironment : IDisposable
                     throw new ArgumentException("An application name conflicts with an internal validation scheme.");
                 }
 
-                services.Configure<JwtBearerOptions>(policy.Scheme, options => InboundTokenRestrictions.Configure(options, policy));
+                services.AddOptions<JwtBearerOptions>(policy.Scheme)
+                    .Configure<IOptionsMonitor<MicrosoftIdentityApplicationOptions>>((bearer, applications) =>
+                    {
+                        InboundTokenRestrictions.Configure(bearer, policy);
+                        Metadata.Configure(bearer, applications.Get(policy.Scheme));
+                    });
             }
 
             services.AddInMemoryTokenCaches();
@@ -152,6 +205,24 @@ internal sealed class NativeEnvironment : IDisposable
                     var bearer = validation.Get(policy.Scheme);
                     ValidationConfigurationError ??= InboundTokenRestrictions.GetConfigurationError(policy, bearer);
                 }
+
+                if (ValidationConfigurationError is not null)
+                {
+                    PrefetchConfigurationError = NativeControlErrorCode.UnexpectedPrefetchError;
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(options.CurrentValue.ClientId))
+            {
+                // An implicit client policy without an authority has no discovery URI to retrieve.
+                PrefetchConfigurationError = NativeControlErrorCode.MetadataRetrievalFailed;
+            }
+            else if (PrefetchTimeout.HasValue)
+            {
+                throw new ArgumentException("Startup metadata prefetch requires a client ID.");
+            }
+            else
+            {
+                PrefetchConfigurationError = NativeControlErrorCode.NoInboundPolicies;
             }
 
             var downstream = provider.GetRequiredService<IOptionsMonitor<DownstreamApiOptions>>();
@@ -180,6 +251,9 @@ internal sealed class NativeEnvironment : IDisposable
     internal HashSet<string> DownstreamApiNames { get; }
     internal IReadOnlyList<InboundValidationPolicy> ValidationPolicies { get; }
     internal string? ValidationConfigurationError { get; }
+    internal NativeValidationMetadata Metadata { get; } = new();
+    internal uint? PrefetchTimeout { get; }
+    internal NativeControlErrorCode PrefetchConfigurationError { get; }
 
     internal bool TryRetain()
     {

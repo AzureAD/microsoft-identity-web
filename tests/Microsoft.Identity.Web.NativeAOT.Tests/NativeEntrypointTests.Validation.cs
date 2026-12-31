@@ -1188,19 +1188,20 @@ public sealed partial class NativeEntrypointTests
         completion.Ready.Set();
     }
 
-    private static unsafe NativeEnvironment ConfigureValidation(string json)
+    private static unsafe NativeEnvironment ConfigureValidation(string json, int expectedCode = 0)
     {
         byte[] bytes = Encoding.UTF8.GetBytes(json + "\0");
         fixed (byte* pointer = bytes)
         {
             delegate* unmanaged<byte*, byte*, NativeControlResult*> configure = &Entrypoint.IdWebConfigure;
-            AssertControl(configure(pointer, null), 0);
+            AssertControl(configure(pointer, null), expectedCode);
         }
 
-        var runtime = (NativeRuntime)typeof(Entrypoint)
-            .GetField("s_runtime", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
-        return runtime.Environment;
+        return ValidationRuntime.Environment;
     }
+
+    private static NativeRuntime ValidationRuntime => (NativeRuntime)typeof(Entrypoint)
+        .GetField("s_runtime", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
 
     private sealed class ValidationFixture : IDisposable
     {
@@ -1209,11 +1210,21 @@ public sealed partial class NativeEntrypointTests
         private readonly RSA _rsa = RSA.Create(2048);
         private readonly RsaSecurityKey _key;
 
-        internal ValidationFixture(string? setting = null, int policyCount = 1, bool versionOne = false)
+        internal ValidationFixture(string? setting = null, int policyCount = 1, bool versionOne = false,
+            MetadataEndpoint? endpoint = null)
         {
             _key = new RsaSecurityKey(_rsa) { KeyId = "native-validation-key" };
             Metadata = new OpenIdConnectConfiguration { Issuer = versionOne ? "https://sts.windows.net/" + Tenant + "/" : Issuer };
             Metadata.SigningKeys.Add(_key);
+            if (endpoint is not null)
+            {
+                endpoint.Publish(_key);
+                StartupResult = ValidationRuntime.Configure(Configuration(setting), "AzureAd", () => endpoint);
+                Environment = ValidationRuntime.Environment;
+                Options = GetOptions(0);
+                return;
+            }
+
             Environment = ConfigureValidation(Configuration(setting));
             Options = GetOptions(0);
             var metadata = new PendingValidationMetadata(Metadata);
@@ -1224,6 +1235,7 @@ public sealed partial class NativeEntrypointTests
             }
         }
 
+        internal NativeControlErrorCode StartupResult { get; }
         internal NativeEnvironment Environment { get; }
         internal JwtBearerOptions Options { get; }
         internal OpenIdConnectConfiguration Metadata { get; }
@@ -1249,7 +1261,8 @@ public sealed partial class NativeEntrypointTests
             }
             """;
 
-        internal string CreateToken(string profile, string? failure = null, Action<Dictionary<string, object>>? customize = null)
+        internal string CreateToken(string profile, string? failure = null, Action<Dictionary<string, object>>? customize = null,
+            RsaSecurityKey? signingKey = null)
         {
             long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             var payload = new Dictionary<string, object>
@@ -1337,7 +1350,7 @@ public sealed partial class NativeEntrypointTests
                 return handler.CreateToken(json, new SigningCredentials(key, SecurityAlgorithms.RsaSha256));
             }
 
-            return handler.CreateToken(json, new SigningCredentials(_key, SecurityAlgorithms.RsaSha256));
+            return handler.CreateToken(json, new SigningCredentials(signingKey ?? _key, SecurityAlgorithms.RsaSha256));
         }
 
         public void Dispose() => _rsa.Dispose();

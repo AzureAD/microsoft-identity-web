@@ -364,12 +364,25 @@ internal sealed class InboundValidationPolicy
         ];
         foreach (string key in unsupported)
         {
-            if (!(enablePolicyExtensions && key == "AllowTokensWithoutOid") && section.GetSection(key).Exists())
+            if (enablePolicyExtensions && IsPolicyExtension(key))
+            {
+                continue;
+            }
+
+            if (section.GetSection(key).Exists())
             {
                 throw new NotSupportedException($"The inbound setting '{key}' is not supported.");
             }
         }
     }
+
+    private static bool IsPolicyExtension(string key) =>
+        key.Equals("AllowTokensWithoutOid", StringComparison.OrdinalIgnoreCase)
+        || key.Equals("MetadataAutomaticRefreshInterval", StringComparison.OrdinalIgnoreCase)
+        || key.Equals("PrefetchOidcMetadata", StringComparison.OrdinalIgnoreCase)
+        || key.Equals("PrefetchOidcMetadataTimeout", StringComparison.OrdinalIgnoreCase)
+        || key.Equals("RequestOidcMetadataTimeout", StringComparison.OrdinalIgnoreCase)
+        || key.Equals("UseDistributedOidcMetadataCache", StringComparison.OrdinalIgnoreCase);
 
     private static void ValidatePolicyKeys(IConfigurationSection policy, bool enablePolicyExtensions)
     {
@@ -382,7 +395,7 @@ internal sealed class InboundValidationPolicy
         foreach (IConfigurationSection setting in policy.GetChildren())
         {
             if (!supported.Contains(setting.Key, StringComparer.OrdinalIgnoreCase)
-                && !(enablePolicyExtensions && setting.Key.Equals("AllowTokensWithoutOid", StringComparison.OrdinalIgnoreCase)))
+                && !(enablePolicyExtensions && IsPolicyExtension(setting.Key)))
             {
                 throw new NotSupportedException($"The inbound policy setting '{setting.Key}' is not supported.");
             }

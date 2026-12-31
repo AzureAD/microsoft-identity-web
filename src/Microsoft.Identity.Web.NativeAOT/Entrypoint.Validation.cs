@@ -3,6 +3,7 @@
 
 using System;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace Microsoft.Identity.Web.NativeAOT;
@@ -10,7 +11,7 @@ namespace Microsoft.Identity.Web.NativeAOT;
 public static unsafe partial class Entrypoint
 {
     /// <summary>
-    /// Defines the synchronous token-validation boundary.
+    /// Validates a token against the selected inbound policies.
     /// </summary>
     /// <param name="input">Borrowed validation input.</param>
     /// <returns>An owned validation result, or null if allocation fails; release with <see cref="IdWebFreeValidationResult"/>.</returns>
@@ -21,7 +22,7 @@ public static unsafe partial class Entrypoint
     }
 
     /// <summary>
-    /// Defines the callback-based token-validation boundary.
+    /// Validates a token and delivers the result to the completion callback.
     /// </summary>
     /// <param name="input">Borrowed validation input.</param>
     /// <param name="completionCallback">Required completion receiving ownership of the validation result.</param>
@@ -34,11 +35,15 @@ public static unsafe partial class Entrypoint
     }
 
     /// <summary>
-    /// Defines metadata warm-up completion.
+    /// Warms the OpenID Connect discovery and signing-key caches used for token validation.
     /// </summary>
-    /// <param name="timeoutInSeconds">Warm-up timeout in seconds.</param>
+    /// <remarks>
+    /// Cancellation does not interrupt an active HTTP request. The configured request timeout
+    /// bounds each metadata request independently.
+    /// </remarks>
+    /// <param name="timeoutInSeconds">Seconds before requesting cancellation. Zero requires a warm cache.</param>
     /// <param name="completionCallback">Required completion receiving an owned control result.</param>
-    /// <param name="nativeContext">Opaque host context passed unchanged to completion.</param>
+    /// <param name="nativeContext">Opaque host context that must remain valid until completion.</param>
     [UnmanagedCallersOnly(EntryPoint = nameof(IdWebPrefetchOpenIdConfigurationAsync))]
     public static void IdWebPrefetchOpenIdConfigurationAsync(uint timeoutInSeconds,
         delegate* unmanaged<NativeControlResult*, void*, void> completionCallback, void* nativeContext)
@@ -112,35 +117,40 @@ public static unsafe partial class Entrypoint
     private static void SubmitPrefetchOpenIdConfiguration(uint timeoutInSeconds,
         delegate* unmanaged<NativeControlResult*, void*, void> callback, void* callerContext)
     {
+        if (callback is null)
+        {
+            s_logging.BoundaryFailure("A native completion callback is required.");
+            return;
+        }
+
+        IDisposable? lease = null;
         try
         {
-            if (callback is null)
+            lease = s_runtime.Acquire(out NativeEnvironment environment);
+            Task<NativeControlErrorCode> operation = NativeValidationMetadata.PrefetchAsync(environment, lease, timeoutInSeconds);
+            _ = operation.ContinueWith(completed =>
             {
-                throw new ArgumentException("A completion callback is required.");
-            }
-
-            Complete(callback,
-                AllocateControl(NativeControlErrorCode.ConfigurationError, "Token-validation metadata prefetch is not implemented."u8),
-                callerContext);
+                var code = completed.IsCompletedSuccessfully ? completed.Result : NativeControlErrorCode.UnexpectedPrefetchError;
+                Complete(callback, AllocatePrefetchResult(code), callerContext);
+            }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
         }
         catch (Exception)
         {
-            s_logging.BoundaryFailure("Native metadata submission failed.");
-            if (callback is null)
-            {
-                return;
-            }
-
-            try
-            {
-                Complete(callback,
-                    AllocateControl(NativeControlErrorCode.ConfigurationError, "Native metadata prefetch failed."u8),
-                    callerContext);
-            }
-            catch (Exception)
-            {
-                s_logging.BoundaryFailure("Cannot produce a native metadata error completion.");
-            }
+            // PrefetchAsync owns the lease even if scheduling the continuation fails.
+            Complete(callback, AllocatePrefetchResult(lease is null
+                ? NativeControlErrorCode.PrefetchNotConfigured : NativeControlErrorCode.UnexpectedPrefetchError), callerContext);
         }
     }
+
+    private static NativeControlResult* AllocatePrefetchResult(NativeControlErrorCode code) =>
+        AllocateControl(code, code switch
+        {
+            NativeControlErrorCode.Success => default,
+            NativeControlErrorCode.PrefetchNotConfigured => "Prefetch must be configured before being used."u8,
+            NativeControlErrorCode.MissingMetadataManager => "No metadata manager is available."u8,
+            NativeControlErrorCode.NoInboundPolicies => "No usable inbound validation policies are configured."u8,
+            NativeControlErrorCode.PrefetchTimeout => "OIDC metadata prefetch timed out or was canceled."u8,
+            NativeControlErrorCode.MetadataRetrievalFailed => "Policy metadata retrieval failed."u8,
+            _ => "OIDC metadata prefetch failed. Check the inbound policy and metadata settings."u8,
+        });
 }

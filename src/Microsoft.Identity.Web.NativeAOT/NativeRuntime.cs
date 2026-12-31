@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 
 using System;
+using System.Net.Http;
 using System.Threading;
 
 namespace Microsoft.Identity.Web.NativeAOT;
@@ -33,9 +34,31 @@ internal sealed class NativeRuntime(NativeLogCallbacks logging)
         }
     }
 
-    internal void Configure(string json, string sectionName)
+    internal NativeControlErrorCode Configure(string json, string sectionName)
     {
-        var replacement = new NativeEnvironment(json, sectionName, logging);
+        return Configure(json, sectionName, null);
+    }
+
+    internal NativeControlErrorCode Configure(string json, string sectionName, Func<HttpMessageHandler>? metadataHandler)
+    {
+        var replacement = new NativeEnvironment(json, sectionName, logging, metadataHandler);
+        var result = NativeControlErrorCode.Success;
+        try
+        {
+            if (replacement.PrefetchTimeout is { } seconds && replacement.TryRetain())
+            {
+                result = NativeValidationMetadata.PrefetchAsync(replacement, new NativeRuntimeLease(replacement), seconds)
+                    .GetAwaiter().GetResult();
+            }
+        }
+        catch
+        {
+            replacement.Release();
+            throw;
+        }
+
+        // A valid environment can retrieve metadata on demand even when startup prefetch fails.
         Interlocked.Exchange(ref _environment, replacement)?.Release();
+        return result;
     }
 }
