@@ -6,8 +6,8 @@
 
 A native shared library for C and C++ applications to acquire authorization
 headers, call downstream APIs and validate inbound Bearer access tokens using
-Microsoft.Identity.Web and MSAL. OIDC metadata is retrieved on demand;
-explicit metadata prefetch is unavailable.
+Microsoft.Identity.Web and MSAL. OIDC metadata is retrieved on demand or
+prefetched before the first validation.
 
 The library targets .NET 10 and is published with Native AOT. An installed .NET
 runtime is not required; the library includes compiled runtime code and requires
@@ -18,6 +18,7 @@ the target OS's TLS, cryptography and ICU dependencies.
 1. Deploy the library and dependencies for the host OS and architecture.
 2. Include [`IdWeb.h`](include/IdWeb.h) and link or load the library.
 3. Call `IdWebConfigure` with UTF-8 JSON; a `NULL` section selects `AzureAd`.
+   Check `errorCode` and free the result with `IdWebFreeControlResult`.
 4. Validate a token, request a header or call a downstream API, and free the
    complete returned result.
 
@@ -134,13 +135,19 @@ runtime faults are not recoverable input errors.
 
 Control results use integer `errorCode` values, not an enum:
 0 for success, 100 for configuration errors and 200 for logging callback
-errors. Metadata prefetch returns configuration error 100 because explicit
-warm-up is unavailable.
+errors. [OIDC metadata prefetch](#oidc-metadata-prefetch) uses codes 1 through 6.
 These codes are separate from operation HTTP status codes.
 A failed logging drain does not permit releasing callback
 code or context.
 
 ## Configuration and acquisition
+
+`IdWebConfigure` installs a valid configuration atomically. Operations in
+progress keep the configuration they started with. Error `100` rejects the
+supplied configuration without changing the active environment. A startup
+prefetch error means the supplied configuration is active, but metadata
+warm-up failed. See [OIDC metadata prefetch](#oidc-metadata-prefetch) for
+the result codes and retry behavior.
 
 Configuration follows managed IdWeb options. Use `AzureAd` for the selected
 application and `DownstreamApis` for named downstream services. Arbitrary
@@ -191,9 +198,9 @@ the caller.
 
 | Export | Purpose |
 |---|---|
-| `IdWebValidate` | Synchronous token-validation entry point returning an owned result. |
-| `IdWebValidateAsync` | Callback-based token-validation entry point returning an owned result to completion. |
-| `IdWebPrefetchOpenIdConfigurationAsync` | OIDC metadata-prefetch entry point returning an owned control result to completion. |
+| `IdWebValidate` | Validates a token and returns an owned validation result. |
+| `IdWebValidateAsync` | Validates a token and passes an owned validation result to the callback. |
+| `IdWebPrefetchOpenIdConfigurationAsync` | Warms discovery and signing-key caches and passes an owned control result to the callback. |
 | `IdWebFreeValidationResult` | Frees an SDK-owned result and its embedded data; accepts NULL. |
 
 `IdWebValidationInput`, request headers, policy overrides, claims, error entries
@@ -294,12 +301,64 @@ a nonempty URI must be absolute. Proof-of-possession validation is unsupported.
 
 Inputs are copied before async submission returns. Completion may occur inline;
 pending operations retain their environment across reconfiguration.
-Explicit metadata prefetch remains unavailable.
 
 The validation result exposes `authenticationScheme`, `subjectClaims`,
 `subjectClaimsCount`, `errors` and `errorCount`. Always use matching IdWeb headers
 and binaries. Only SDK-owned validation results may be freed with `IdWebFreeValidationResult`;
 host-owned contexts supplied for OBO remain borrowed.
+
+### OIDC metadata prefetch
+
+After `IdWebConfigure`, call `IdWebPrefetchOpenIdConfigurationAsync` to warm
+discovery documents and signing keys for all configured Bearer policies.
+Keep the callback and context alive until completion and free the returned
+control result with `IdWebFreeControlResult`.
+
+`timeoutInSeconds` requests cancellation; it is not a deadline for the callback.
+Zero requires all metadata to be cached. Cancellation can stop a caller waiting
+for another fetch or prevent a fetch for the next authority (code `4`). Once
+IdentityModel starts fetching an authority's metadata, it can finish both
+discovery and signing-key retrieval even after the prefetch timeout expires.
+
+`RequestOidcMetadataTimeout` limits each HTTP request independently, including
+signing-key requests during on-demand validation. An HTTP timeout during
+prefetch is a retrieval failure (code `5`). Requests require HTTPS, do not
+follow redirects and can be retried once on a network failure or HTTP 408 or 503.
+
+| `errorCode` | Meaning |
+|---|---|
+| 0 | All policies warmed or already cached. |
+| 1 | Library not configured. |
+| 2 | Metadata manager unavailable. |
+| 3 | No inbound policies. |
+| 4 | Metadata retrieval observed cancellation. |
+| 5 | Metadata retrieval failed. |
+| 6 | Invalid policy options or unexpected failure, including a timeout outside the supported timer range. |
+
+Correct configuration for codes 1-3 or invalid policy options. For codes 4-5,
+check the timeout and endpoint availability before retrying. Successful fetches
+remain cached if a later authority fails.
+
+Configure these optional settings in the selected application section.
+Values in `InboundPolicies` must have valid types but do not override the
+application's prefetch, HTTP timeout or cache settings.
+
+| Setting | Behavior |
+|---|---|
+| `PrefetchOidcMetadata` | `true` makes `IdWebConfigure` wait for warm-up and return its result. Defaults to `false`. |
+| `PrefetchOidcMetadataTimeout` | Seconds before requesting cancellation of startup prefetch (default 30, minimum 1). Explicit calls use their own argument. |
+| `RequestOidcMetadataTimeout` | Timeout in seconds for each metadata HTTP request, including validation and refresh. Zero, negative or out-of-range values leave the HTTP client default unchanged. |
+| `UseDistributedOidcMetadataCache` | Defaults to `false`. This host has no distributed metadata provider. Enabling it produces policy error 6 on prefetch and prevents validation. |
+| `MetadataAutomaticRefreshInterval` | Distributed-cache lifetime, e.g. `"01:00:00"`. Does not change IdentityModel's in-memory refresh schedule. |
+
+Policies with the same authority and client ID share
+in-memory metadata within one configuration. Prefetch warms the configured
+authority first, then the other v1, v1.1 and v2 Entra issuer metadata used by
+validation. Cached keys allow offline validation while usable;
+a cold cache cannot validate offline. An unknown signing key can trigger a
+throttled background refresh. The triggering request may fail until the new
+keys arrive. Prefetch is not a forced refresh. Reconfiguration starts a new
+cache; no external metadata cache is required or used.
 
 ### Acquisition requests
 

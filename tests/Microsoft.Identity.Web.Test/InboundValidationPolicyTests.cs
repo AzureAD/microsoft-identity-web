@@ -325,6 +325,8 @@ public class InboundValidationPolicyTests
     [InlineData("\"Audiences\": \"an-audience\"")]
     [InlineData("\"Audiences\": [\"https://*.example.com\"]")]
     [InlineData("\"AllowTokensWithoutOid\": true")]
+    [InlineData("\"PrefetchOidcMetadata\": true")]
+    [InlineData("\"MetadataAutomaticRefreshInterval\": \"01:00:00\"")]
     [InlineData("\"InboundPolicies\": [{\"Label\":\"api\",\"AllowTokensWithoutOid\":true}]")]
     [InlineData("\"Protocols\":{\"Bearer\":{\"TokenTypes\":{\"AccessToken\":{\"UserToken\":true,\"AllowMissingIdTypeClaim\":true}}}}")]
     [InlineData("\"InboundPolicies\": \"not-an-array\"")]

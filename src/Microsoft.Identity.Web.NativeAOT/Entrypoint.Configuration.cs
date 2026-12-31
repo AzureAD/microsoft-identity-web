@@ -15,33 +15,44 @@ public static unsafe partial class Entrypoint
     private static readonly NativeRuntime s_runtime = new(s_logging);
 
     /// <summary>
-    /// Entry point for configuring the native identity environment.
+    /// Configures token validation, acquisition and downstream API calls for this process.
     /// </summary>
+    /// <remarks>
+    /// A configuration error leaves the active environment unchanged. A startup prefetch error
+    /// indicates that the supplied configuration is active but metadata warm-up failed.
+    /// </remarks>
     /// <param name="configurationJson">Borrowed zero-terminated UTF-8 JSON configuration.</param>
-    /// <param name="sectionName">Borrowed zero-terminated UTF-8 configuration section name.</param>
-    /// <returns>An owned control result released with <see cref="IdWebFreeControlResult"/>.</returns>
+    /// <param name="sectionName">Borrowed zero-terminated UTF-8 section name, or null for AzureAd.</param>
+    /// <returns>An owned control result, or null if allocation fails; release with <see cref="IdWebFreeControlResult"/>.</returns>
     [UnmanagedCallersOnly(EntryPoint = nameof(IdWebConfigure))]
     public static NativeControlResult* IdWebConfigure(byte* configurationJson, byte* sectionName)
     {
         try
         {
-            NativeControlErrorCode errorCode = NativeControlErrorCode.Success;
-            ReadOnlySpan<byte> description = default;
+            NativeControlErrorCode errorCode;
             try
             {
                 string json = NativeMarshalling.ReadText(configurationJson)
                     ?? throw new ArgumentException("Configuration JSON is required.");
                 string section = NativeMarshalling.ReadText(sectionName) ?? "AzureAd";
-                s_runtime.Configure(json, section);
+                errorCode = s_runtime.Configure(json, section);
             }
             catch (Exception)
             {
-                errorCode = NativeControlErrorCode.ConfigurationError;
-                description = "Invalid or unsupported application configuration."u8;
+                s_logging.ConfigurationCompleted(false);
+                return AllocateControl(NativeControlErrorCode.ConfigurationError, "Invalid or unsupported application configuration."u8);
             }
 
-            s_logging.ConfigurationCompleted(errorCode == NativeControlErrorCode.Success);
-            return AllocateControl(errorCode, description);
+            if (errorCode == NativeControlErrorCode.Success)
+            {
+                s_logging.ConfigurationCompleted(true);
+            }
+            else
+            {
+                s_logging.Dispatch(LogLevel.Error, "Configuration is active, but startup OIDC metadata prefetch failed.");
+            }
+
+            return AllocatePrefetchResult(errorCode);
         }
         catch (Exception)
         {

@@ -12,7 +12,7 @@ namespace Microsoft.Identity.Web.NativeAOT;
 public unsafe struct NativeControlResult
 {
     /// <summary>
-    /// Control outcome: zero succeeds, 100 indicates a configuration error and 200 a logging callback error.
+    /// Zero succeeds, 1-6 indicate metadata prefetch errors, 100 a configuration error and 200 a logging callback error.
     /// </summary>
     public int ErrorCode;
 

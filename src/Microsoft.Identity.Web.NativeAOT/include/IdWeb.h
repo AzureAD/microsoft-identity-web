@@ -81,7 +81,7 @@ typedef enum IdWebErrorCode
 /** Owned control outcome; free the complete allocation with IdWebFreeControlResult. */
 typedef struct IdWebControlResult
 {
-    int errorCode; /**< 0 indicates success, 100 a configuration error and 200 a logging callback error. */
+    int errorCode; /**< 0 indicates success, 1-6 metadata prefetch errors, 100 a configuration error and 200 a logging callback error. */
     const char* errorDescription; /**< Owned redacted UTF-8 explanation, or NULL; valid until the result is freed. */
 } IdWebControlResult;
 
@@ -333,15 +333,18 @@ typedef void (*IdWebLogMessageCallbackFunc)(
     IdWebLogMessageCallbackContext* managedContext, void* nativeContext);
 
 /**
- * Configures or transactionally replaces the acquisition environment and process-local cache.
- * Admitted operations retain their original environment; failed replacement preserves the previous one.
- * Success validates local configuration, not endpoint/credential acceptance.
- * The configured facade lives for the process lifetime; there is no global shutdown/reset.
+ * Configures token validation, acquisition and downstream API calls for this process.
+ * A valid configuration takes effect atomically with its own in-memory caches.
+ * Operations in progress continue using the configuration they started with.
+ * Error 100 means the supplied configuration was rejected. The active configuration, if any, is unchanged.
+ * With PrefetchOidcMetadata enabled, this call waits for OIDC prefetch and returns its result.
+ * A prefetch error means the configuration is active but metadata warm-up failed.
+ * Success does not verify acquisition credentials. There is no global shutdown or reset.
  * Hosts coordinate outstanding callbacks before retiring their contexts and unregister logging separately.
  * Never FreeLibrary/dlclose an initialized Native AOT library.
  * @param configurationJson Required borrowed zero-terminated UTF-8 JSON; valid until return.
  * @param configurationSection Optional borrowed zero-terminated UTF-8 application-section name; NULL selects AzureAd.
- * @return Owned outcome; free with IdWebFreeControlResult.
+ * @return Owned control result, or NULL if allocation fails; free with IdWebFreeControlResult.
  */
 IDWEB_API const IdWebControlResult* IDWEB_CALLTYPE IdWebConfigure(const char* configurationJson, const char* configurationSection);
 
@@ -352,14 +355,14 @@ IDWEB_API const IdWebControlResult* IDWEB_CALLTYPE IdWebConfigure(const char* co
 IDWEB_API void IDWEB_CALLTYPE IdWebFreeControlResult(const IdWebControlResult* result);
 
 /**
- * Defines the synchronous token-validation boundary.
+ * Validates a token against the selected inbound policies.
  * @param input Borrowed validation input.
  * @return Owned validation result, or NULL if allocation fails; free with IdWebFreeValidationResult.
  */
 IDWEB_API const IdWebValidationResult* IDWEB_CALLTYPE IdWebValidate(const IdWebValidationInput* input);
 
 /**
- * Defines the callback-based token-validation boundary.
+ * Validates a token and delivers the result to the completion callback.
  * A missing callback is logged and no operation is started.
  * @param input Borrowed validation input.
  * @param completionCallback Required completion receiving an owned validation result, possibly NULL on allocation failure.
@@ -369,11 +372,15 @@ IDWEB_API void IDWEB_CALLTYPE IdWebValidateAsync(
     const IdWebValidationInput* input, IdWebValidationCompletionCallbackFunc completionCallback, void* nativeContext);
 
 /**
- * Defines OIDC metadata warm-up completion.
- * A missing callback is logged and no operation is started.
- * @param timeoutInSeconds Warm-up timeout in seconds.
+ * Warms OIDC discovery and signing keys for all configured Bearer policies.
+ * Completion codes: 0 success; 1 not configured; 2 missing metadata manager;
+ * 3 no inbound policies; 4 timeout/cancellation; 5 retrieval failure;
+ * 6 invalid policy options or unexpected failure. Free the result with IdWebFreeControlResult.
+ * Cancellation is cooperative. An active HTTP request can finish after the timeout;
+ * RequestOidcMetadataTimeout limits each HTTP request. A missing callback prevents submission.
+ * @param timeoutInSeconds Seconds before requesting cancellation. Zero requires a warm cache.
  * @param completionCallback Required completion receiving an owned control result, possibly NULL on allocation failure.
- * @param nativeContext Host pointer returned unchanged.
+ * @param nativeContext Host pointer returned unchanged. Keep it and the callback valid until completion.
  */
 IDWEB_API void IDWEB_CALLTYPE IdWebPrefetchOpenIdConfigurationAsync(
     unsigned int timeoutInSeconds, IdWebCompletionCallbackFunc completionCallback, void* nativeContext);
