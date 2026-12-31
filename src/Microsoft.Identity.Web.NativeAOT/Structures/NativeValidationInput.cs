@@ -50,7 +50,7 @@ public unsafe struct NativeValidationInput
     public uint AdditionalHeaderValuesCount;
 
     /// <summary>
-    /// Optional inbound-policy narrowing overrides; null or a zero count means no override.
+    /// Optional trusted host policy overrides in evaluation order; null or a zero count means no override.
     /// </summary>
     public NativeInboundPolicyOverride* InboundPolicyOverrides;
 

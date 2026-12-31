@@ -14,6 +14,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Identity.Abstractions;
 using Microsoft.Identity.Client;
+using Microsoft.Identity.Web.NativeAOT.Policy;
 using Microsoft.Identity.Web.Policy;
 using Microsoft.Identity.Web.TokenCacheProviders.InMemory;
 
@@ -92,13 +93,16 @@ internal sealed class NativeEnvironment : IDisposable
             services.AddSingleton<ICustomSignedAssertionProvider, NativeClientAssertionProvider>();
             services.AddHttpClient();
 
-            ValidationPolicies = InboundValidationPolicy.Register(services, selectedSection, "IdWeb.Native.Bearer.");
+            ValidationPolicies = InboundValidationPolicy.Register(
+                services, selectedSection, "IdWeb.Native.Bearer.", enablePolicyExtensions: true);
             foreach (InboundValidationPolicy policy in ValidationPolicies)
             {
                 if (ApplicationNames.Contains(policy.Scheme))
                 {
                     throw new ArgumentException("An application name conflicts with an internal validation scheme.");
                 }
+
+                services.Configure<JwtBearerOptions>(policy.Scheme, options => InboundTokenRestrictions.Configure(options, policy));
             }
 
             services.AddInMemoryTokenCaches();
@@ -145,7 +149,8 @@ internal sealed class NativeEnvironment : IDisposable
 
                 foreach (InboundValidationPolicy policy in ValidationPolicies)
                 {
-                    _ = validation.Get(policy.Scheme);
+                    var bearer = validation.Get(policy.Scheme);
+                    ValidationConfigurationError ??= InboundTokenRestrictions.GetConfigurationError(policy, bearer);
                 }
             }
 
@@ -174,6 +179,7 @@ internal sealed class NativeEnvironment : IDisposable
     internal HashSet<string> ApplicationNames { get; }
     internal HashSet<string> DownstreamApiNames { get; }
     internal IReadOnlyList<InboundValidationPolicy> ValidationPolicies { get; }
+    internal string? ValidationConfigurationError { get; }
 
     internal bool TryRetain()
     {

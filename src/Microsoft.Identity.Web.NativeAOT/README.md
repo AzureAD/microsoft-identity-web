@@ -196,7 +196,7 @@ the caller.
 | `IdWebPrefetchOpenIdConfigurationAsync` | OIDC metadata-prefetch entry point returning an owned control result to completion. |
 | `IdWebFreeValidationResult` | Frees an SDK-owned result and its embedded data; accepts NULL. |
 
-`IdWebValidationInput`, request headers, narrowing overrides, claims, error entries
+`IdWebValidationInput`, request headers, policy overrides, claims, error entries
 and error-code values define the native token-validation contract.
 Input fields and error-code declarations do
 not imply support for PoP, certificate validation or authorization.
@@ -225,22 +225,39 @@ A validation-only host does not need `ClientCredentials` or `ManagedIdentity`:
 
 Use `Authority` instead of `Instance` and `TenantId` to specify an absolute
 HTTPS authority. `Audience` and `Audiences` define accepted audiences; `ClientId`
-is not implicitly added. With no audiences configured, no token audience is
-accepted. Audience comparison is case-sensitive and does not ignore a trailing
+is not implicitly added. At least one audience must be configured or supplied
+by the trusted host for the request. `https://*.example.com/orders` matches
+one subdomain, not `example.com` or `a.b.example.com`. A bare `*` does not
+match arbitrary audiences. Comparison is case-sensitive and does not ignore a trailing
 slash unless `AllowAudienceCaseInsensitivity` or `AllowAudienceTrailingSlashes`
 is explicitly enabled. The managed Bearer options preserve original JWT claim
 names and require signed tokens and issuer, audience, lifetime and expiration
 validation, with the default five-minute clock skew. These authentication options
 do not require `roles` or `scp`; the native host is responsible for authorization.
 
-Optional `InboundPolicies` is an array of objects with a nonempty `Label`.
+Optional `InboundPolicies` is an array of objects with nonempty `Label` values.
+Use distinct labels: a named override selects the first case-insensitive match.
 Policies inherit `ClientId`, `Instance`, `TenantId` and `Authority` from the
 selected section. Root and policy audiences are combined. Nonempty per-policy
 `ValidTenantIds` and `ValidApplicationIds` replace the inherited lists.
 Protocol definitions inherit by name; a policy's `Bearer` definition replaces
-the root `Bearer` definition. Omitted protocols default to application and user
-Bearer access tokens. Unsupported protocols, token types and policy settings
-are rejected, rather than treated as unrestricted Bearer validation.
+the root `Bearer` definition. Each named policy must declare or inherit a
+Bearer protocol. Without named policies or protocols, the implicit policy
+accepts both application and user access tokens. `idtyp` must be `app` or
+`user`, with the corresponding `AppToken` or `UserToken` flag enabled.
+Set `Protocols.Bearer.TokenTypes.AccessToken.AllowMissingIdTypeClaim` to
+`true` to also accept tokens without `idtyp`. This does not permit an
+explicitly disallowed type. Roles and scopes do not determine token type.
+Unsupported protocols, token types and policy settings are rejected.
+
+Tokens require `tid` and, unless `AllowTokensWithoutOid` is enabled, a nonblank
+`oid`. `ValidTenantIds` checks `tid`. The `common` and `organizations` authorities
+require a configured tenant list; use `["*"]` to explicitly accept all tenants.
+`ValidApplicationIds` checks `azp` when present, otherwise `appid`, never `oid`.
+ID comparisons ignore case. `*` matches any ID and must be the only entry in a
+configured application list. A request application list may mix IDs and `*`.
+Even with `*`, an application list requires a caller claim. IdWeb does not
+synthesize or rename claims.
 
 Validation uses the managed IdWeb JWT Bearer pipeline, trying named policies in
 order. HTTP 200 returns the validated token, type `Access`, scheme `Bearer` and
@@ -251,10 +268,23 @@ Authentication failures return HTTP 401 with a Bearer challenge and structured
 errors, without a token or claims. Invalid inputs and unsupported constraints
 return HTTP 400. Nonempty correlation IDs are preserved; otherwise one is generated.
 
-Tenant/application allowlists, policies excluding app or user tokens, and
-nonempty request-local overrides are unsupported and fail validation closed,
-even with a permissive fallback policy. Configuration success does not imply
-validation support for these constraints.
+`IdWebValidationInput.inboundPolicyOverrides` selects and modifies policies
+for one request. **Only the trusted host should supply these values**:
+replacement can accept tokens the configured lists would reject.
+
+- A NULL array, zero count, or array of entirely empty entries uses all
+  configured policies unchanged.
+  A single entry without a label applies to every policy, including an
+  implicit policy. Named entries select **only** those policies in request
+  order. A label alone selects the policy without changing its restrictions.
+- Each non-NULL list **replaces** the corresponding audience, tenant or
+  application list. NULL inherits the configured value. Replacing audiences
+  removes both `Audience` and `Audiences` from the root and selected policy
+  for this request. Authority, signing keys, lifetime checks, protocol and
+  audience comparison flags are unchanged.
+- Unknown or duplicate labels, mixed labelled and unlabelled entries,
+  empty lists, and blank or NULL list elements fail the entire request
+  with HTTP 401. A rejected policy cannot fall back to an unselected policy.
 
 For additional headers, a NULL array or zero count is ignored, NULL names are
 skipped and NULL values become empty values. Later entries replace identical

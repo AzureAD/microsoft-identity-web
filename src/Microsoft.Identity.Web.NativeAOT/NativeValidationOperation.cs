@@ -7,6 +7,9 @@ using System.Linq;
 using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.Identity.Web.NativeAOT.Policy;
 using Microsoft.Identity.Web.Policy;
 using Microsoft.IdentityModel.Tokens;
 
@@ -22,11 +25,21 @@ internal static class NativeValidationOperation
         {
             using (lease)
             {
-                InboundValidationResult outcome = await InboundTokenValidator.ValidateAsync(
-                    environment.Services, environment.ValidationPolicies, request.Headers,
-                    request.OriginalUri, request.OriginalMethod, request.CorrelationId).ConfigureAwait(false);
-                ownedResult = Allocate(outcome.StatusCode, request.CorrelationId, outcome.ErrorDescription,
-                    outcome.Challenge, outcome.SubjectToken, outcome.Claims, Flatten(outcome.Errors));
+                InboundValidationResult outcome = await ValidateAsync(request, environment).ConfigureAwait(false);
+                var errors = Flatten(outcome.Errors);
+                string? description = outcome.ErrorDescription;
+                if (outcome.StatusCode == 401 && errors.Length != 0)
+                {
+                    description = string.Join(" ", errors.Select(error => error switch
+                    {
+                        SecurityTokenInvalidAudienceException => "Audience validation failed.",
+                        AuthenticationFailureException => error.Message,
+                        _ => outcome.ErrorDescription,
+                    }));
+                }
+
+                ownedResult = Allocate(outcome.StatusCode, request.CorrelationId, description,
+                    outcome.Challenge, outcome.SubjectToken, outcome.Claims, errors);
             }
 
             return ownedResult;
@@ -40,6 +53,34 @@ internal static class NativeValidationOperation
 
             logging.BoundaryFailure("Native token validation failed.");
             return Failure(error, request.CorrelationId);
+        }
+    }
+
+    private static async Task<InboundValidationResult> ValidateAsync(NativeValidationRequest request, NativeEnvironment environment)
+    {
+        var policies = environment.ValidationPolicies;
+        if (environment.ValidationConfigurationError is { } error)
+        {
+            throw new InvalidOperationException(error);
+        }
+
+        var invalid = InboundPolicyOverride.SelectPolicies(policies, request.PolicyOverrides, out var selected, out var replacements);
+        if (invalid is not null)
+        {
+            return new InboundValidationResult(401, invalid.Message, JwtBearerDefaults.AuthenticationScheme, null, [], [invalid]);
+        }
+
+        var previous = InboundTokenRestrictions.Overrides.Value;
+        try
+        {
+            InboundTokenRestrictions.Overrides.Value = replacements;
+            return await InboundTokenValidator.ValidateAsync(
+                environment.Services, selected, request.Headers, request.OriginalUri, request.OriginalMethod, request.CorrelationId,
+                InboundTokenRestrictions.CheckToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            InboundTokenRestrictions.Overrides.Value = previous;
         }
     }
 

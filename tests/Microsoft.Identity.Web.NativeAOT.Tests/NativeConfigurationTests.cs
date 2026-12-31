@@ -388,6 +388,7 @@ public sealed partial class NativeConfigurationTests
 
     [Theory]
     [InlineData("\"Authority\": \"http://login.microsoftonline.com/tenant\"")]
+    [InlineData("\"ValidApplicationIds\": [\"orders\", \"*\"]")]
     [InlineData("\"TokenValidationPolicy\": {\"ValidateAudience\": false}")]
     public void MalformedOrUnsupportedInboundTrustPreservesPreviousEnvironment(string setting)
     {
