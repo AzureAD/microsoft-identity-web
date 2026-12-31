@@ -21,16 +21,24 @@ namespace Microsoft.Identity.Web.Policy;
 
 internal static class InboundTokenValidator
 {
-    internal static async Task<InboundValidationResult> ValidateAsync(
+    internal static Task<InboundValidationResult> ValidateAsync(
         IServiceProvider services, IReadOnlyList<InboundValidationPolicy> policies,
         IReadOnlyDictionary<string, StringValues> headers, string? originalUri, string? originalMethod, string correlationId)
+    {
+        return ValidateAsync(services, policies, headers, originalUri, originalMethod, correlationId, validateToken: null);
+    }
+
+    internal static async Task<InboundValidationResult> ValidateAsync(
+        IServiceProvider services, IReadOnlyList<InboundValidationPolicy> policies,
+        IReadOnlyDictionary<string, StringValues> headers, string? originalUri, string? originalMethod, string correlationId,
+        Func<InboundValidationPolicy, SecurityToken, Exception?>? validateToken)
     {
         if (policies.Count == 0)
         {
             throw new InvalidOperationException("Inbound validation is not configured.");
         }
 
-        if (policies.Any(policy => policy.ValidTenantIds.Count != 0 || policy.ValidApplicationIds.Count != 0
+        if (validateToken is null && policies.Any(policy => policy.ValidTenantIds.Count != 0 || policy.ValidApplicationIds.Count != 0
             || !policy.AllowAppTokens || !policy.AllowUserTokens))
         {
             throw new NotSupportedException("Tenant/application allowlists and token-type restrictions are not supported by this validation path.");
@@ -77,22 +85,27 @@ internal static class InboundTokenValidator
             AuthenticateResult authentication = await context.AuthenticateAsync(policy.Scheme).ConfigureAwait(false);
             if (authentication.Succeeded)
             {
-                string? token = context.GetTokenUsedToCallWebAPI() switch
+                SecurityToken? validated = context.GetTokenUsedToCallWebAPI();
+                string? token = validated switch
                 {
                     JsonWebToken jwt => jwt.EncodedToken,
                     JwtSecurityToken jwt => jwt.RawData,
                     _ => null,
                 };
-                if (string.IsNullOrEmpty(token) || authentication.Principal is null)
+                if (validated is null || string.IsNullOrEmpty(token) || authentication.Principal is null)
                 {
                     throw new InvalidOperationException("Authentication succeeded without a validated subject token and principal.");
                 }
 
-                return new InboundValidationResult(200, null, null, token,
-                    authentication.Principal.Claims.ToArray(), []);
-            }
+                if (validateToken?.Invoke(policy, validated) is not { } rejection)
+                {
+                    return new InboundValidationResult(200, null, null, token,
+                        authentication.Principal.Claims.ToArray(), []);
+                }
 
-            if (authentication.Failure is Exception failure)
+                failures.Add(rejection);
+            }
+            else if (authentication.Failure is Exception failure)
             {
                 if (!IsAuthenticationFailure(failure))
                 {

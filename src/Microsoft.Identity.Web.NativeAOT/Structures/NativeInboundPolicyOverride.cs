@@ -6,13 +6,13 @@ using System.Runtime.InteropServices;
 namespace Microsoft.Identity.Web.NativeAOT;
 
 /// <summary>
-/// A request-local narrowing of a configured inbound policy.
+/// A trusted host's request-local replacement of supplied inbound policy lists.
 /// </summary>
 [StructLayout(LayoutKind.Sequential)]
 public unsafe struct NativeInboundPolicyOverride
 {
     /// <summary>
-    /// Optional policy label as a zero-terminated UTF-8 string. An unlabeled entry narrows all selected policies and must be the only entry.
+    /// Optional zero-terminated UTF-8 label. An unlabeled override applies to all policies and must stand alone.
     /// </summary>
     public byte* BasePolicyLabel;
 

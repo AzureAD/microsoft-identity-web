@@ -26,6 +26,8 @@ namespace Microsoft.Identity.Web.NativeAOT.Tests;
 
 public sealed partial class NativeEntrypointTests
 {
+    private const string BearerProtocol = "\"Protocols\":{\"Bearer\":{\"TokenTypes\":{\"AccessToken\":{\"AppToken\":true,\"UserToken\":true}}}}";
+
     [Theory]
     [InlineData("user")]
     [InlineData("federated-user")]
@@ -76,6 +78,9 @@ public sealed partial class NativeEntrypointTests
     [InlineData("unknown-key", NativeErrorCode.MissingSigningToken)]
     [InlineData("unsigned", NativeErrorCode.InvalidSignature)]
     [InlineData("malformed", NativeErrorCode.InvalidTokenFormat)]
+    [InlineData("oversized", NativeErrorCode.InvalidTokenFormat)]
+    [InlineData("invalid-azp", NativeErrorCode.InvalidTokenFormat)]
+    [InlineData("numeric-tid", NativeErrorCode.InvalidIssuer)]
     public void InvalidTokensAreRejectedThroughBothExports(string failure, NativeErrorCode expected)
     {
         // Arrange
@@ -125,26 +130,170 @@ public sealed partial class NativeEntrypointTests
     }
 
     [Theory]
-    [InlineData("\"ValidTenantIds\": [\"allowed-tenant\"]")]
-    [InlineData("\"ValidApplicationIds\": [\"allowed-client\"]")]
-    [InlineData("\"Protocols\": {\"Bearer\": {\"TokenTypes\": {\"AccessToken\": {\"AppToken\": true}}}}")]
-    [InlineData("\"Protocols\": {\"Bearer\": {\"TokenTypes\": {\"AccessToken\": {\"UserToken\": true}}}}")]
-    [InlineData("\"InboundPolicies\": [{\"Label\":\"unrestricted\"},{\"Label\":\"restricted\",\"ValidApplicationIds\":[\"allowed-client\"]}]")]
-    public void DeferredConfiguredRestrictionsCannotBeSilentlyIgnored(string setting)
+    [InlineData("app", "app", 200)]
+    [InlineData("app", "user", 401)]
+    [InlineData("app", null, 401)]
+    [InlineData("user", "user", 200)]
+    [InlineData("user", "app", 401)]
+    [InlineData("user", null, 401)]
+    [InlineData("default", null, 401)]
+    [InlineData("default", "app", 200)]
+    [InlineData("disabled", "app", 401)]
+    [InlineData("both", null, 401)]
+    [InlineData("both", "device", 401)]
+    [InlineData("optional", null, 200)]
+    [InlineData("optional", "app", 401)]
+    [InlineData("optional", "user", 200)]
+    public void BearerPolicyChecksTokenTypeWithoutInferringItFromRolesOrScopes(string allowed, string? type, int expected)
+    {
+        // Arrange
+        using var fixture = new ValidationFixture(allowed switch
+        {
+            "app" => "\"Protocols\":{\"Bearer\":{\"TokenTypes\":{\"AccessToken\":{\"AppToken\":true}}}}",
+            "user" => "\"Protocols\":{\"Bearer\":{\"TokenTypes\":{\"AccessToken\":{\"UserToken\":true}}}}",
+            "both" => BearerProtocol,
+            "disabled" => "\"Protocols\":{\"Bearer\":{\"TokenTypes\":{\"AccessToken\":{\"AppToken\":false,\"UserToken\":false}}}}",
+            "optional" => "\"Protocols\":{\"Bearer\":{\"TokenTypes\":{\"AccessToken\":{\"UserToken\":true,\"AllowMissingIdTypeClaim\":true}}}}",
+            _ => null,
+        });
+        string token = fixture.CreateToken("user", customize: payload =>
+        {
+            if (type is not null)
+            {
+                payload["idtyp"] = type;
+            }
+            else
+            {
+                payload.Remove("idtyp");
+            }
+
+            if (type == "app")
+            {
+                payload.Remove("scp");
+            }
+        });
+
+        AssertPolicyOutcome(token, expected);
+    }
+
+    [Theory]
+    [InlineData("\"InboundPolicies\":[{\"Label\":\"unconfigured\"}]")]
+    [InlineData("\"Authority\":\"https://login.microsoftonline.com/common/v2.0\"")]
+    [InlineData("\"Authority\":\"https://login.microsoftonline.com/organizations\"")]
+    public void RequestOverridesDoNotRepairInvalidBasePolicies(string setting)
     {
         // Arrange
         using var fixture = new ValidationFixture(setting);
-
+        string token = fixture.CreateToken("user");
         foreach (bool asynchronous in new[] { false, true })
         {
             // Act
-            using ValidationOutcome result = ValidateBearer("Bearer " + fixture.CreateToken("user"), asynchronous);
+            using var result = ValidateWithOverride(token, asynchronous, null, null, ValidationFixture.Tenant, null);
 
             // Assert
-            Assert.Equal(400, result.Status);
+            Assert.Equal(500, result.Status);
             Assert.Null(result.SubjectToken);
             Assert.Empty(result.Claims);
-            Assert.Contains(result.Errors, error => error.Type == nameof(NotSupportedException));
+        }
+    }
+
+    [Theory]
+    [InlineData("ValidTenantIds", ValidationFixture.Tenant, 200)]
+    [InlineData("ValidTenantIds", "*", 200)]
+    [InlineData("ValidTenantIds", "other", 401)]
+    [InlineData("ValidApplicationIds", "client-a", 200)]
+    [InlineData("ValidApplicationIds", "other", 401)]
+    [InlineData("ValidApplicationIds", "*", 200)]
+    [InlineData("ValidApplicationIds", "44444444-4444-4444-4444-444444444444", 401)]
+    public void BearerPoliciesCheckTenantAndCallerWithoutSubstitutingObjectId(string field, string allowed, int expected)
+    {
+        // Arrange
+        using var fixture = new ValidationFixture($"\"{field}\":[\"{allowed}\"]");
+        string token = fixture.CreateToken("obo", customize: claims => claims["azp"] = "CLIENT-A");
+
+        AssertPolicyOutcome(token, expected);
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("array")]
+    [InlineData("different-azp")]
+    [InlineData("invalid-idtyp")]
+    [InlineData("missing-oid")]
+    [InlineData("array-oid")]
+    [InlineData("missing-tid")]
+    public void RestrictedPoliciesRejectAmbiguousOrMalformedClaims(string scenario)
+    {
+        // Arrange
+        using var fixture = new ValidationFixture("\"ValidApplicationIds\":[\"55555555-5555-5555-5555-555555555555\",\"123\"]");
+        string token = fixture.CreateToken("obo", customize: claims =>
+        {
+            switch (scenario)
+            {
+                case "missing": claims.Remove("appid"); break;
+                case "array": claims["appid"] = new[] { claims["appid"] }; break;
+                case "different-azp": claims["azp"] = "different"; break;
+                case "invalid-idtyp": claims["idtyp"] = new[] { "user" }; break;
+                case "missing-oid": claims.Remove("oid"); break;
+                case "array-oid": claims["oid"] = new[] { claims["oid"], "second" }; break;
+                case "missing-tid": claims.Remove("tid"); break;
+            }
+        });
+
+        AssertPolicyOutcome(token, 401);
+    }
+
+    [Theory]
+    [InlineData(true, false, 401)]
+    [InlineData(false, true, 200)]
+    public void PolicyCanOverrideInheritedObjectIdRequirement(bool root, bool policy, int expected)
+    {
+        // Arrange
+        using var fixture = new ValidationFixture($$"""
+            {{BearerProtocol}},
+            "AllowTokensWithoutOid": {{JsonSerializer.Serialize(root)}},
+            "InboundPolicies": [{"Label":"reports","AllowTokensWithoutOid":{{JsonSerializer.Serialize(policy)}}}]
+            """);
+        string token = fixture.CreateToken("user", customize: claims => claims.Remove("oid"));
+
+        AssertPolicyOutcome(token, expected);
+    }
+
+    [Fact]
+    public void SingleClaimValuesUseIdentityModelStringConversion()
+    {
+        // Arrange
+        using var fixture = new ValidationFixture("\"ValidApplicationIds\":[\"123\"]");
+        string token = fixture.CreateToken("obo", customize: claims =>
+        {
+            claims["appid"] = 123;
+            claims["oid"] = new[] { "one" };
+        });
+
+        AssertPolicyOutcome(token, 200);
+    }
+
+    private static void AssertPolicyOutcome(string token, int expected)
+    {
+        foreach (bool asynchronous in new[] { false, true })
+        {
+            // Act
+            using ValidationOutcome result = ValidateBearer("Bearer " + token, asynchronous);
+
+            // Assert
+            Assert.Equal(expected, result.Status);
+            if (expected == 200)
+            {
+                Assert.Equal(token, result.SubjectToken);
+                Assert.Empty(result.Errors);
+            }
+            else
+            {
+                Assert.Null(result.SubjectToken);
+                Assert.Empty(result.Claims);
+                Assert.StartsWith("Bearer", result.Challenge, StringComparison.Ordinal);
+                Assert.Contains(result.Errors, error => error.Code == NativeErrorCode.Other);
+            }
         }
     }
 
@@ -154,7 +303,7 @@ public sealed partial class NativeEntrypointTests
     public void NamedPoliciesTryTheirOwnValidationOptions(bool allReject)
     {
         // Arrange
-        using var fixture = new ValidationFixture("\"InboundPolicies\": [{\"Label\":\"first\"},{\"Label\":\"second\"}]");
+        using var fixture = new ValidationFixture(BearerProtocol + ",\"InboundPolicies\": [{\"Label\":\"first\"},{\"Label\":\"second\"}]");
         fixture.Options.TokenValidationParameters.ValidAudiences = ["another-audience"];
         var metadata = new PendingValidationMetadata(fixture.Metadata);
         metadata.Release();
@@ -184,6 +333,39 @@ public sealed partial class NativeEntrypointTests
                 Assert.Null(result.Challenge);
                 Assert.Empty(result.Errors);
             }
+        }
+    }
+
+    [Fact]
+    public void SubjectTokenAndClaimsComeFromTheAcceptingPolicy()
+    {
+        // Arrange
+        using var fixture = new ValidationFixture(BearerProtocol + "," + """
+            "InboundPolicies": [
+              { "Label": "first", "ValidApplicationIds": ["other"] },
+              { "Label": "second", "ValidApplicationIds": ["accepted"] }
+            ]
+            """, policyCount: 2);
+        string original = fixture.CreateToken("user");
+        string accepted = fixture.CreateToken("user", customize: claims => claims["azp"] = "accepted");
+        var events = fixture.GetOptions(1).Events;
+        var existing = events.OnMessageReceived;
+        events.OnMessageReceived = context =>
+        {
+            context.Token = accepted;
+            return existing(context);
+        };
+
+        foreach (bool asynchronous in new[] { false, true })
+        {
+            // Act
+            using ValidationOutcome result = ValidateBearer("Bearer " + original, asynchronous);
+
+            // Assert
+            Assert.Equal(200, result.Status);
+            Assert.Equal(accepted, result.SubjectToken);
+            Assert.Contains(result.Claims, claim => claim.Key == "azp" && claim.Value == "accepted");
+            Assert.Empty(result.Errors);
         }
     }
 
@@ -287,21 +469,371 @@ public sealed partial class NativeEntrypointTests
         }
     }
 
-    [Fact]
-    public unsafe void ValidationRejectsNarrowingOverridesBeforeSubmission()
+    [Theory]
+    [InlineData(null, "native-audience", ValidationFixture.Tenant, "client", 200)]
+    [InlineData("REPORTS", null, null, null, 200)]
+    [InlineData(" ", null, null, null, 200)]
+    [InlineData(" ", "native-audience", null, null, 401)]
+    [InlineData("reports", "other", null, null, 401)]
+    [InlineData("reports", null, "other", null, 401)]
+    [InlineData("reports", null, null, "other", 401)]
+    [InlineData(null, null, null, "other", 401)]
+    [InlineData("unknown", null, null, null, 401)]
+    [InlineData("reports", "", null, null, 401)]
+    [InlineData("reports", null, " ", null, 401)]
+    [InlineData("reports", null, null, "*", 200)]
+    public void RequestOverridesLimitAllSelectedPoliciesWithoutChangingSubsequentRequests(
+        string? label, string? audience, string? tenant, string? caller, int expected)
+    {
+        // Arrange
+        using var fixture = new ValidationFixture(BearerProtocol + ",\"InboundPolicies\":[{\"Label\":\"fallback\"},{\"Label\":\"reports\"}]", policyCount: 2);
+        string token = fixture.CreateToken("user", customize: claims => claims["azp"] = "client");
+
+        foreach (bool asynchronous in new[] { false, true })
+        {
+            // Act
+            using ValidationOutcome result = ValidateWithOverride(token, asynchronous, label, audience, tenant, caller);
+            using ValidationOutcome subsequent = ValidateBearer("Bearer " + token, asynchronous);
+
+            // Assert
+            Assert.Equal(200, subsequent.Status);
+            Assert.Equal(expected, result.Status);
+            if (expected == 401)
+            {
+                Assert.Null(result.SubjectToken);
+                Assert.Empty(result.Claims);
+                Assert.StartsWith("Bearer", result.Challenge, StringComparison.Ordinal);
+                Assert.Contains(result.Errors, error => error.Code ==
+                    (audience == "other" ? NativeErrorCode.InvalidAudience : NativeErrorCode.Other));
+                string reason = (label, audience, tenant) switch
+                {
+                    ("unknown" or " ", _, _) => "which is not configured",
+                    (_, "other", _) => "Audience validation failed",
+                    (_, "", _) => "blank entry in 'Audiences'",
+                    (_, _, not null) => "ValidTenantIds",
+                    _ => "ValidApplicationIds",
+                };
+                Assert.Contains(reason, result.Error, StringComparison.Ordinal);
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData("audience")]
+    [InlineData("split-audience")]
+    [InlineData("tenant")]
+    [InlineData("application")]
+    [InlineData("wildcard")]
+    public void RequestOverridesReplaceOnlySuppliedListsForOneRequest(string scenario)
+    {
+        // Arrange
+        using var fixture = new ValidationFixture(scenario switch
+        {
+            "tenant" => "\"ValidTenantIds\":[\"other\"]",
+            "application" or "wildcard" => "\"ValidApplicationIds\":[\"other\"]",
+            _ => null,
+        });
+        string token = fixture.CreateToken("user", customize: claims =>
+        {
+            claims["appid"] = "client";
+            if (scenario == "audience")
+            {
+                claims["aud"] = "outside";
+            }
+            else if (scenario == "split-audience")
+            {
+                claims["aud"] = new[] { "outside", "another" };
+            }
+        });
+
+        foreach (bool asynchronous in new[] { false, true })
+        {
+            // Act
+            using ValidationOutcome result = ValidateWithOverride(token, asynchronous, null,
+                scenario.Contains("audience", StringComparison.Ordinal) ? "outside" : null,
+                ValidationFixture.Tenant, scenario == "wildcard" ? "*" : "client");
+
+            using ValidationOutcome subsequent = ValidateBearer("Bearer " + token, asynchronous);
+
+            // Assert
+            Assert.Equal(200, result.Status);
+            Assert.Equal(token, result.SubjectToken);
+            Assert.Equal(401, subsequent.Status);
+        }
+    }
+
+    [Theory]
+    [InlineData("expired", NativeErrorCode.TokenExpired)]
+    [InlineData("invalid-signature", NativeErrorCode.InvalidSignature)]
+    [InlineData("wrong-cloud", NativeErrorCode.InvalidIssuer)]
+    public void AudienceReplacementPreservesTokenValidation(string failure, NativeErrorCode expected)
     {
         // Arrange
         using var fixture = new ValidationFixture();
-        NativeInboundPolicyOverride policyOverride = default;
-        NativeValidationInput input = new() { InboundPolicyOverrides = &policyOverride, InboundPolicyOverridesCount = 1 };
+        string token = fixture.CreateToken("user", failure, claims => claims["aud"] = "replacement");
+        foreach (bool asynchronous in new[] { false, true })
+        {
+            // Act
+            using var result = ValidateWithOverride(token, asynchronous, null, "replacement", "*", "*");
 
-        // Act
-        using ValidationOutcome result = InvokeValidation(&input, asynchronous: true);
+            // Assert
+            Assert.Equal(401, result.Status);
+            Assert.Null(result.SubjectToken);
+            Assert.Empty(result.Claims);
+            Assert.Contains(result.Errors, error => error.Code == expected);
+        }
+    }
 
-        // Assert
-        Assert.Equal(400, result.Status);
-        Assert.Null(result.SubjectToken);
-        Assert.Contains(result.Errors, error => error.Type == nameof(NotSupportedException));
+    [Fact]
+    public void NamedPoliciesInheritOrReplaceProtocolAsAUnit()
+    {
+        // Arrange
+        using var fixture = new ValidationFixture("""
+            "Protocols":{"Bearer":{"TokenTypes":{"AccessToken":{"AppToken":true}}}},
+            "InboundPolicies":[
+                {"Label":"inherited"},
+                {"Label":"local","Protocols":{"Bearer":{"TokenTypes":{"AccessToken":{"UserToken":true}}}}}
+            ]
+            """, policyCount: 2);
+        string token = fixture.CreateToken("secret-service-principal");
+        foreach (bool asynchronous in new[] { false, true })
+        {
+            // Act
+            using var inherited = ValidateWithOverride(token, asynchronous, "inherited", null, null, null);
+            using var local = ValidateWithOverride(token, asynchronous, "local", null, null, null);
+
+            // Assert
+            Assert.Equal(200, inherited.Status);
+            Assert.Equal(401, local.Status);
+            Assert.Contains("idtyp", local.Error, StringComparison.Ordinal);
+        }
+    }
+
+    [Theory]
+    [InlineData("https://db.example.test/orders", 200)]
+    [InlineData("https://a.db.example.test/orders", 401)]
+    [InlineData("https://example.test/orders", 401)]
+    [InlineData("https://db.example.test/other", 401)]
+    [InlineData("http://db.example.test/orders", 401)]
+    [InlineData("https://db.EXAMPLE.TEST/orders/", 200)]
+    public void WildcardAudiencesMatchOneHttpsLabelAndHonorPolicyFlags(string audience, int expected)
+    {
+        // Arrange
+        using var fixture = new ValidationFixture("""
+            "Audience":"https://*.example.test/orders",
+            "AllowAudienceCaseInsensitivity":true,"AllowAudienceTrailingSlashes":true
+            """);
+        string token = fixture.CreateToken("user", customize: claims => claims["aud"] = audience);
+        foreach (bool asynchronous in new[] { false, true })
+        {
+            // Act
+            using var configured = ValidateBearer("Bearer " + token, asynchronous);
+            using var requested = ValidateWithOverride(token, asynchronous, null, "https://*.example.test/orders", null, null);
+            using var bareStar = ValidateWithOverride(token, asynchronous, null, "*", null, null);
+
+            // Assert
+            Assert.Equal(expected, configured.Status);
+            Assert.Equal(expected, requested.Status);
+            Assert.Equal(401, bareStar.Status);
+            Assert.Equal(NativeErrorCode.InvalidAudience, Assert.Single(bareStar.Errors).Code);
+        }
+    }
+
+    [Fact]
+    public void NamedOverrideSelectsFirstMatchingConfiguredLabel()
+    {
+        // Arrange
+        using var fixture = new ValidationFixture(BearerProtocol + "," + """
+            "InboundPolicies":[{"Label":"first","ValidTenantIds":["other"]},{"Label":"FIRST"}]
+            """, policyCount: 2);
+        string token = fixture.CreateToken("user");
+        foreach (bool asynchronous in new[] { false, true })
+        {
+            // Act
+            using var selected = ValidateWithOverride(token, asynchronous, "FIRST", "native-audience", null, null);
+            using var all = ValidateBearer("Bearer " + token, asynchronous);
+
+            // Assert
+            Assert.Equal(401, selected.Status);
+            Assert.Equal(200, all.Status);
+        }
+    }
+
+    [Theory]
+    [InlineData("both", 200)]
+    [InlineData("restricted", 401)]
+    [InlineData("duplicate", 401)]
+    [InlineData("unknown", 401)]
+    [InlineData("mixed", 401)]
+    [InlineData("empty", 401)]
+    [InlineData("null-entry", 401)]
+    [InlineData("all-empty", 200)]
+    [InlineData("ordered", 200)]
+    public unsafe void AllOverridesAreCheckedBeforeTryingAnyPolicy(string scenario, int expected)
+    {
+        // Arrange
+        using var fixture = new ValidationFixture(
+            BearerProtocol + ",\"InboundPolicies\":[{\"Label\":\"first\"},{\"Label\":\"second\",\"ValidApplicationIds\":[\"other\"]}]", policyCount: 2);
+        string preferred = fixture.CreateToken("user", customize: claims => claims["azp"] = "preferred");
+        fixture.GetOptions(1).Events.OnMessageReceived = context =>
+        {
+            context.Token = preferred;
+            return Task.CompletedTask;
+        };
+        fixed (byte* authorization = Encoding.UTF8.GetBytes("Bearer " + fixture.CreateToken("user") + "\0"))
+        fixed (byte* first = "first\0"u8)
+        fixed (byte* second = "second\0"u8)
+        fixed (byte* duplicate = "FIRST\0"u8)
+        fixed (byte* unknown = "missing\0"u8)
+        fixed (byte* wildcard = "*\0"u8)
+        {
+            NativeInboundPolicyOverride* items = stackalloc NativeInboundPolicyOverride[2];
+            items[0] = new() { BasePolicyLabel = scenario is "restricted" or "both" ? second : first };
+            items[1] = new()
+            {
+                BasePolicyLabel = scenario switch { "duplicate" => duplicate, "mixed" => null, "unknown" => unknown, "both" => first, _ => second },
+            };
+            byte* missing = null;
+            byte** ids = stackalloc byte*[2] { first, wildcard };
+            if (scenario == "ordered")
+            {
+                items[0] = new() { BasePolicyLabel = second, ValidApplicationIds = ids, ValidApplicationIdsCount = 2 };
+                items[1] = new() { BasePolicyLabel = first };
+            }
+            else if (scenario == "all-empty")
+            {
+                items[0] = items[1] = default;
+            }
+
+            if (scenario is "empty" or "null-entry")
+            {
+                items[1].ValidTenantIds = &missing;
+                items[1].ValidTenantIdsCount = scenario == "empty" ? 0u : 1u;
+            }
+
+            NativeValidationInput input = new()
+            {
+                AuthorizationHeader = authorization,
+                InboundPolicyOverrides = items,
+                InboundPolicyOverridesCount = scenario == "restricted" ? 1u : 2u,
+            };
+            foreach (bool asynchronous in new[] { false, true })
+            {
+                // Act
+                using ValidationOutcome result = InvokeValidation(&input, asynchronous);
+
+                // Assert
+                Assert.Equal(expected, result.Status);
+                if (scenario == "ordered")
+                {
+                    Assert.Equal(preferred, result.SubjectToken);
+                }
+
+                if (expected == 401)
+                {
+                    Assert.Null(result.SubjectToken);
+                    Assert.Empty(result.Claims);
+                    Assert.Contains(result.Errors, error => error.Code == NativeErrorCode.Other);
+                }
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void ValidatedClaimsPreserveCallerIdentityAndTicketInputs(bool versionOne, bool overage)
+    {
+        // Arrange
+        const string client = "55555555-5555-5555-5555-555555555555";
+        using var fixture = new ValidationFixture(
+            "\"Protocols\":{\"Bearer\":{\"TokenTypes\":{\"AccessToken\":{\"UserToken\":true,\"AllowMissingIdTypeClaim\":true}}}}," +
+            $"\"ValidApplicationIds\":[\"{client}\"],\"AllowAudienceCaseInsensitivity\":true,\"AllowAudienceTrailingSlashes\":true",
+            versionOne: versionOne);
+        string token = fixture.CreateToken("obo", customize: claims =>
+        {
+            claims["iss"] = fixture.Metadata.Issuer;
+            claims["ver"] = versionOne ? "1.0" : "2.0";
+            claims["aud"] = "NATIVE-AUDIENCE/";
+            claims["amr"] = new[] { "pwd", "mfa" };
+            claims["acrs"] = new[] { "c1", "urn:sql:server" };
+            claims["upn"] = "user-\u03b1@example.test";
+            claims.Remove("idtyp");
+            claims.Remove("nbf");
+            if (!versionOne)
+            {
+                claims.Remove("appid");
+                claims["azp"] = client;
+            }
+
+            if (overage)
+            {
+                claims.Remove("groups");
+                claims["hasgroups"] = true;
+                claims["_claim_names"] = new { groups = "src1" };
+                claims["_claim_sources"] = new { src1 = new { endpoint = "https://example.test/groups" } };
+                claims["extension"] = new string('x', 65536);
+            }
+        });
+
+        foreach (bool asynchronous in new[] { false, true })
+        {
+            // Act
+            using ValidationOutcome result = ValidateWithOverride(token, asynchronous, null, "native-audience", null, client);
+
+            // Assert
+            Assert.True(result.Status == 200, string.Join("; ", result.Errors));
+            Assert.Equal(token, result.SubjectToken);
+            var claims = result.Claims.ToLookup(pair => pair.Key, pair => pair.Value);
+            Assert.Equal(client, Assert.Single(claims[versionOne ? "appid" : "azp"]));
+            Assert.Empty(claims[versionOne ? "azp" : "appid"]);
+            Assert.Equal("44444444-4444-4444-4444-444444444444", Assert.Single(claims["oid"]));
+            Assert.Empty(claims["idtyp"]);
+            Assert.Equal("user-\u03b1@example.test", Assert.Single(claims["upn"]));
+            Assert.Equal(new[] { "pwd", "mfa" }, claims["amr"]);
+            Assert.Equal(new[] { "c1", "urn:sql:server" }, claims["acrs"]);
+            if (overage)
+            {
+                Assert.Empty(claims["groups"]);
+                Assert.Equal("true", Assert.Single(claims["hasgroups"]));
+                Assert.Equal("""{"groups":"src1"}""", Assert.Single(claims["_claim_names"]));
+                Assert.Equal("""{"src1":{"endpoint":"https://example.test/groups"}}""", Assert.Single(claims["_claim_sources"]));
+                Assert.Equal(65536, Assert.Single(claims["extension"]).Length);
+            }
+            else
+            {
+                Assert.Equal(new[] { "group-one", "group-two" }, claims["groups"]);
+            }
+        }
+    }
+
+    private static unsafe ValidationOutcome ValidateWithOverride(
+        string token, bool asynchronous, string? label, string? audience, string? tenant, string? caller)
+    {
+        static byte[]? Encode(string? value) => value is null ? null : Encoding.UTF8.GetBytes(value + "\0");
+
+        fixed (byte* header = Encode("Bearer " + token))
+        fixed (byte* name = Encode(label))
+        fixed (byte* aud = Encode(audience))
+        fixed (byte* tid = Encode(tenant))
+        fixed (byte* app = Encode(caller))
+        {
+            byte* audienceValue = aud;
+            byte* tenantValue = tid;
+            byte* applicationValue = app;
+            NativeInboundPolicyOverride item = new()
+            {
+                BasePolicyLabel = name,
+                Audiences = aud is null ? null : &audienceValue,
+                AudiencesCount = 1,
+                ValidTenantIds = tid is null ? null : &tenantValue,
+                ValidTenantIdsCount = 1,
+                ValidApplicationIds = app is null ? null : &applicationValue,
+                ValidApplicationIdsCount = 1,
+            };
+            NativeValidationInput input = new() { AuthorizationHeader = header, InboundPolicyOverrides = &item, InboundPolicyOverridesCount = 1 };
+            return InvokeValidation(&input, asynchronous);
+        }
     }
 
     [Theory]
@@ -519,12 +1051,13 @@ public sealed partial class NativeEntrypointTests
                 request.Method, context.HttpContext.TraceIdentifier);
             return existing(context);
         };
-        string token = fixture.CreateToken("user");
+        string token = fixture.CreateToken("user", customize: claims => claims["aud"] = "pending-audience");
         byte[] authorization = Encoding.UTF8.GetBytes("Bearer " + token + "\0");
         byte[] correlation = Encoding.UTF8.GetBytes("copied-correlation\0");
         byte[] name = Encoding.UTF8.GetBytes("Authorization\0");
         byte[] uri = Encoding.UTF8.GetBytes("https://api.example.test/original?query=one\0");
         byte[] method = Encoding.UTF8.GetBytes("POST\0");
+        byte[] audience = Encoding.UTF8.GetBytes("pending-audience\0");
         var completion = new ValidationCompletion();
         GCHandle handle = GCHandle.Alloc(completion);
         try
@@ -534,10 +1067,15 @@ public sealed partial class NativeEntrypointTests
             fixed (byte* namePointer = name)
             fixed (byte* uriPointer = uri)
             fixed (byte* methodPointer = method)
+            fixed (byte* audiencePointer = audience)
             {
+                byte* value = audiencePointer;
+                NativeInboundPolicyOverride item = new() { Audiences = &value, AudiencesCount = 1 };
                 NativeRequestHeader header = new() { Name = namePointer, Value = authorizationPointer };
                 NativeValidationInput input = new()
                 {
+                    InboundPolicyOverrides = &item,
+                    InboundPolicyOverridesCount = 1,
                     AdditionalHeaderValues = &header,
                     AdditionalHeaderValuesCount = 1,
                     IdWebCorrelationId = correlationPointer,
@@ -550,13 +1088,22 @@ public sealed partial class NativeEntrypointTests
                 // Act
                 validate(&input, &ValidationCompleted, (void*)GCHandle.ToIntPtr(handle));
                 Assert.False(completion.Ready.IsSet);
-                foreach (byte[] bytes in new[] { authorization, correlation, name, uri, method })
+                foreach (byte[] bytes in new[] { authorization, correlation, name, uri, method, audience })
                 {
                     Array.Fill(bytes, (byte)'x');
                 }
 
                 header = default;
+                item = default;
+                value = null;
                 input = default;
+                fixture.Options.Events.OnMessageReceived = existing;
+                var ready = new PendingValidationMetadata(fixture.Metadata);
+                ready.Release();
+                fixture.SetMetadata(ready);
+                using var concurrent = ValidateBearer("Bearer " + token, asynchronous: true);
+                Assert.Equal(401, concurrent.Status);
+                Assert.Equal(NativeErrorCode.InvalidAudience, Assert.Single(concurrent.Errors).Code);
                 ConfigureValidation(ValidationFixture.Configuration());
                 Assert.True(fixture.Environment.TryRetain());
                 fixture.Environment.Release();
@@ -662,16 +1209,19 @@ public sealed partial class NativeEntrypointTests
         private readonly RSA _rsa = RSA.Create(2048);
         private readonly RsaSecurityKey _key;
 
-        internal ValidationFixture(string? setting = null)
+        internal ValidationFixture(string? setting = null, int policyCount = 1, bool versionOne = false)
         {
             _key = new RsaSecurityKey(_rsa) { KeyId = "native-validation-key" };
-            Metadata = new OpenIdConnectConfiguration { Issuer = Issuer };
+            Metadata = new OpenIdConnectConfiguration { Issuer = versionOne ? "https://sts.windows.net/" + Tenant + "/" : Issuer };
             Metadata.SigningKeys.Add(_key);
             Environment = ConfigureValidation(Configuration(setting));
             Options = GetOptions(0);
             var metadata = new PendingValidationMetadata(Metadata);
             metadata.Release();
-            SetMetadata(metadata);
+            for (int i = 0; i < policyCount; i++)
+            {
+                SetMetadata(metadata, i);
+            }
         }
 
         internal NativeEnvironment Environment { get; }
@@ -699,7 +1249,7 @@ public sealed partial class NativeEntrypointTests
             }
             """;
 
-        internal string CreateToken(string profile, string? failure = null)
+        internal string CreateToken(string profile, string? failure = null, Action<Dictionary<string, object>>? customize = null)
         {
             long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             var payload = new Dictionary<string, object>
@@ -724,9 +1274,22 @@ public sealed partial class NativeEntrypointTests
             {
                 payload.Remove("exp");
             }
+            else if (failure == "invalid-azp")
+            {
+                payload["azp"] = false;
+            }
+            else if (failure == "numeric-tid")
+            {
+                payload["tid"] = 123;
+            }
+            else if (failure == "oversized")
+            {
+                payload["extension"] = new string('x', new JsonWebTokenHandler().MaximumTokenSizeInBytes);
+            }
 
             if (profile is "user" or "federated-user" or "b2b-user" or "obo")
             {
+                payload["idtyp"] = "user";
                 payload["scp"] = "access_as_user";
             }
             else
@@ -754,6 +1317,7 @@ public sealed partial class NativeEntrypointTests
                 payload["azp"] = payload["appid"];
             }
 
+            customize?.Invoke(payload);
             string json = JsonSerializer.Serialize(payload);
             if (failure == "malformed")
             {

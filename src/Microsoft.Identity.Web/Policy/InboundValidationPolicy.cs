@@ -25,7 +25,8 @@ internal sealed class InboundValidationPolicy
     private readonly bool _allowKeysFromMultipleCloudInstances;
 
     private InboundValidationPolicy(
-        IConfigurationSection root, IConfigurationSection? policy, string authenticationSchemePrefix, int index)
+        IConfigurationSection root, IConfigurationSection? policy, string authenticationSchemePrefix, int index,
+        bool enablePolicyExtensions)
     {
         Scheme = authenticationSchemePrefix + index.ToString(CultureInfo.InvariantCulture);
         Label = policy?["Label"] ?? Guid.NewGuid().ToString();
@@ -36,7 +37,7 @@ internal sealed class InboundValidationPolicy
                 throw new ArgumentException("Each inbound policy must be an object with a nonempty Label.");
             }
 
-            ValidatePolicyKeys(policy);
+            ValidatePolicyKeys(policy, enablePolicyExtensions);
         }
 
         _clientId = ReadValue(root, policy, "ClientId")
@@ -67,7 +68,7 @@ internal sealed class InboundValidationPolicy
         audiences.UnionWith(ReadList(root, "Audiences"));
         AddAudience(audiences, policy?["Audience"]);
         AddAudience(audiences, root["Audience"]);
-        if (audiences.Any(audience => audience.Contains('*', StringComparison.Ordinal)))
+        if (!enablePolicyExtensions && audiences.Any(audience => audience.Contains('*', StringComparison.Ordinal)))
         {
             throw new NotSupportedException("Wildcard audiences are not supported.");
         }
@@ -84,12 +85,13 @@ internal sealed class InboundValidationPolicy
         _allowAudienceCaseInsensitivity = ReadFlag(root, policy, "AllowAudienceCaseInsensitivity");
         _allowKeysFromMultipleCloudInstances = ReadFlag(root, policy, "AllowKeysFromMultipleCloudInstances");
 
-        ValidateSupportedSettings(root);
+        ValidateSupportedSettings(root, enablePolicyExtensions);
         if (policy is not null)
         {
-            ValidateSupportedSettings(policy);
+            ValidateSupportedSettings(policy, enablePolicyExtensions);
         }
 
+        AllowTokensWithoutOid = enablePolicyExtensions && ReadFlag(root, policy, "AllowTokensWithoutOid");
         var protocols = new Dictionary<string, IConfigurationSection>(StringComparer.OrdinalIgnoreCase);
         foreach (IConfigurationSection protocol in root.GetSection("Protocols").GetChildren())
         {
@@ -104,6 +106,7 @@ internal sealed class InboundValidationPolicy
             }
         }
 
+        MissingPolicyProtocol = policy is not null && protocols.Count == 0;
         AllowAppTokens = AllowUserTokens = protocols.Count == 0;
         foreach (var protocol in protocols)
         {
@@ -133,7 +136,8 @@ internal sealed class InboundValidationPolicy
             foreach (IConfigurationSection setting in accessToken.GetChildren())
             {
                 if (!setting.Key.Equals("AppToken", StringComparison.OrdinalIgnoreCase)
-                    && !setting.Key.Equals("UserToken", StringComparison.OrdinalIgnoreCase))
+                    && !setting.Key.Equals("UserToken", StringComparison.OrdinalIgnoreCase)
+                    && !(enablePolicyExtensions && setting.Key.Equals("AllowMissingIdTypeClaim", StringComparison.OrdinalIgnoreCase)))
                 {
                     throw new NotSupportedException("Unsupported access-token policy setting.");
                 }
@@ -141,7 +145,8 @@ internal sealed class InboundValidationPolicy
 
             AllowAppTokens = ReadBoolean(accessToken, "AppToken") ?? false;
             AllowUserTokens = ReadBoolean(accessToken, "UserToken") ?? false;
-            if (!AllowAppTokens && !AllowUserTokens)
+            AllowMissingIdTypeClaim = enablePolicyExtensions && ReadBoolean(accessToken, "AllowMissingIdTypeClaim") == true;
+            if (!enablePolicyExtensions && !AllowAppTokens && !AllowUserTokens)
             {
                 throw new ArgumentException("At least one Bearer access-token type must be enabled.");
             }
@@ -153,11 +158,20 @@ internal sealed class InboundValidationPolicy
     internal IReadOnlyList<string> Audiences { get; }
     internal IReadOnlyList<string> ValidTenantIds { get; }
     internal IReadOnlyList<string> ValidApplicationIds { get; }
+    internal bool AllowTokensWithoutOid { get; }
+    internal bool MissingPolicyProtocol { get; }
+    internal bool AllowMissingIdTypeClaim { get; }
     internal bool AllowAppTokens { get; }
     internal bool AllowUserTokens { get; }
 
     internal static IReadOnlyList<InboundValidationPolicy> Create(
         IConfigurationSection section, string authenticationSchemePrefix)
+    {
+        return Create(section, authenticationSchemePrefix, enablePolicyExtensions: false);
+    }
+
+    private static IReadOnlyList<InboundValidationPolicy> Create(
+        IConfigurationSection section, string authenticationSchemePrefix, bool enablePolicyExtensions)
     {
         IConfigurationSection inboundPolicies = section.GetSection("InboundPolicies");
         if (inboundPolicies.Value is not null)
@@ -180,7 +194,7 @@ internal sealed class InboundValidationPolicy
         var policies = new List<InboundValidationPolicy>();
         if (sections.Length == 0)
         {
-            policies.Add(new InboundValidationPolicy(section, null, authenticationSchemePrefix, 0));
+            policies.Add(new InboundValidationPolicy(section, null, authenticationSchemePrefix, 0, enablePolicyExtensions));
         }
         else
         {
@@ -191,7 +205,7 @@ internal sealed class InboundValidationPolicy
                     throw new ArgumentException("InboundPolicies must be an array.");
                 }
 
-                policies.Add(new InboundValidationPolicy(section, policy, authenticationSchemePrefix, policies.Count));
+                policies.Add(new InboundValidationPolicy(section, policy, authenticationSchemePrefix, policies.Count, enablePolicyExtensions));
             }
         }
 
@@ -202,7 +216,13 @@ internal sealed class InboundValidationPolicy
     internal static IReadOnlyList<InboundValidationPolicy> Register(
         IServiceCollection services, IConfigurationSection section, string authenticationSchemePrefix)
     {
-        IReadOnlyList<InboundValidationPolicy> policies = Create(section, authenticationSchemePrefix);
+        return Register(services, section, authenticationSchemePrefix, enablePolicyExtensions: false);
+    }
+
+    internal static IReadOnlyList<InboundValidationPolicy> Register(
+        IServiceCollection services, IConfigurationSection section, string authenticationSchemePrefix, bool enablePolicyExtensions)
+    {
+        IReadOnlyList<InboundValidationPolicy> policies = Create(section, authenticationSchemePrefix, enablePolicyExtensions);
         if (policies.Count == 0)
         {
             return policies;
@@ -325,7 +345,7 @@ internal sealed class InboundValidationPolicy
         }
     }
 
-    private static void ValidateSupportedSettings(IConfigurationSection section)
+    private static void ValidateSupportedSettings(IConfigurationSection section, bool enablePolicyExtensions)
     {
         string? protocols = section["Protocols"];
         if (protocols is not null && protocols != "{}")
@@ -344,14 +364,14 @@ internal sealed class InboundValidationPolicy
         ];
         foreach (string key in unsupported)
         {
-            if (section.GetSection(key).Exists())
+            if (!(enablePolicyExtensions && key == "AllowTokensWithoutOid") && section.GetSection(key).Exists())
             {
                 throw new NotSupportedException($"The inbound setting '{key}' is not supported.");
             }
         }
     }
 
-    private static void ValidatePolicyKeys(IConfigurationSection policy)
+    private static void ValidatePolicyKeys(IConfigurationSection policy, bool enablePolicyExtensions)
     {
         string[] supported =
         [
@@ -361,7 +381,8 @@ internal sealed class InboundValidationPolicy
         ];
         foreach (IConfigurationSection setting in policy.GetChildren())
         {
-            if (!supported.Contains(setting.Key, StringComparer.OrdinalIgnoreCase))
+            if (!supported.Contains(setting.Key, StringComparer.OrdinalIgnoreCase)
+                && !(enablePolicyExtensions && setting.Key.Equals("AllowTokensWithoutOid", StringComparison.OrdinalIgnoreCase)))
             {
                 throw new NotSupportedException($"The inbound policy setting '{setting.Key}' is not supported.");
             }

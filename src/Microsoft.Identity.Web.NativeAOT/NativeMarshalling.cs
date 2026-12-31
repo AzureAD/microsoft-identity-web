@@ -15,6 +15,22 @@ internal static class NativeMarshalling
         return Marshal.PtrToStringUTF8((IntPtr)pointer);
     }
 
+    internal static unsafe string[]? ReadList(byte** values, uint count)
+    {
+        if (values is null)
+        {
+            return null;
+        }
+
+        var result = new string[count];
+        for (int i = 0; i < result.Length; i++)
+        {
+            result[i] = ReadText(values[i]) ?? string.Empty;
+        }
+
+        return result;
+    }
+
     internal static int GetTextSize(ReadOnlySpan<string?> values)
     {
         int size = 0;

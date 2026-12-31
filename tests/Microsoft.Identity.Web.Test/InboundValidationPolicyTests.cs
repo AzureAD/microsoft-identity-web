@@ -6,11 +6,13 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using System.Text.Json;
+using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Primitives;
 using Microsoft.Identity.Abstractions;
 using Microsoft.Identity.Web.Policy;
 using Microsoft.IdentityModel.Tokens;
@@ -208,6 +210,29 @@ public class InboundValidationPolicyTests
     }
 
     [Theory]
+    [InlineData("\"ValidTenantIds\": [\"tenant\"]")]
+    [InlineData("\"ValidApplicationIds\": [\"caller\"]")]
+    [InlineData("\"Protocols\": {\"Bearer\": {\"TokenTypes\": {\"AccessToken\": {\"AppToken\": true}}}}")]
+    public async Task RestrictedPoliciesRequireAnExplicitTokenCheckAsync(string restriction)
+    {
+        // Arrange
+        using ConfigurationManager configuration = ParseConfiguration($$"""
+            {
+              "AzureAd": {
+                "ClientId": "api",
+                "Authority": "https://login.microsoftonline.com/tenant",
+                {{restriction}}
+              }
+            }
+            """);
+        using ServiceProvider provider = CreateProvider(configuration, out var policies);
+
+        // Act and assert
+        await Assert.ThrowsAsync<NotSupportedException>(() => InboundTokenValidator.ValidateAsync(
+            provider, policies, new Dictionary<string, StringValues>(), null, null, "test"));
+    }
+
+    [Theory]
     [InlineData("{}")]
     [InlineData("""{"ClientId": "outbound-app"}""")]
     public void ConfigurationWithoutInboundSettingsDoesNotRegisterServices(string settings)
@@ -299,6 +324,9 @@ public class InboundValidationPolicyTests
     [InlineData("\"Audiences\": [\" \"]")]
     [InlineData("\"Audiences\": \"an-audience\"")]
     [InlineData("\"Audiences\": [\"https://*.example.com\"]")]
+    [InlineData("\"AllowTokensWithoutOid\": true")]
+    [InlineData("\"InboundPolicies\": [{\"Label\":\"api\",\"AllowTokensWithoutOid\":true}]")]
+    [InlineData("\"Protocols\":{\"Bearer\":{\"TokenTypes\":{\"AccessToken\":{\"UserToken\":true,\"AllowMissingIdTypeClaim\":true}}}}")]
     [InlineData("\"InboundPolicies\": \"not-an-array\"")]
     [InlineData("\"InboundPolicies\": {\"named\": {\"Label\": \"policy\"}}")]
     [InlineData("\"InboundPolicies\": [{\"Label\": \"\"}]")]

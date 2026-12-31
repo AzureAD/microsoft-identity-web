@@ -115,14 +115,14 @@ typedef struct IdWebRequestHeader
 } IdWebRequestHeader;
 
 /**
- * A request-local narrowing of a configured inbound policy.
- * A NULL array inherits the configured value; a non-NULL array with count 0 is invalid.
- * A named entry narrows that policy; an unlabeled entry narrows all selected policies and must stand alone.
- * Unselected policies are excluded. Overrides must never widen configured trust.
+ * A trusted host's request-local override. Each supplied list replaces the configured list and can widen trust.
+ * A NULL list inherits the configured value; a non-NULL list with count 0 is invalid.
+ * Named entries select only the first case-insensitive match for each label, in request order.
+ * An unlabeled override applies to all policies and must stand alone.
  */
 typedef struct IdWebInboundPolicyOverride
 {
-    const char* basePolicyLabel; /**< Optional zero-terminated UTF-8 policy label; NULL narrows all selected policies. */
+    const char* basePolicyLabel; /**< Optional zero-terminated UTF-8 policy label; NULL applies to all policies. */
     const char* const* audiences; /**< Accepted audiences as zero-terminated UTF-8 strings; NULL inherits configured audiences. */
     unsigned int audiencesCount; /**< Number of audience entries; a non-NULL array with count 0 is invalid. */
     const char* const* validTenantIds; /**< Accepted tenant IDs as zero-terminated UTF-8 strings; NULL inherits configured tenant IDs. */
@@ -145,7 +145,7 @@ typedef struct IdWebValidationInput
     const char* idWebCorrelationId; /**< Optional request correlation ID. */
     const IdWebRequestHeader* additionalHeaderValues; /**< Optional array of additional request headers. */
     unsigned int additionalHeaderValuesCount; /**< Number of additional request header entries. */
-    const IdWebInboundPolicyOverride* inboundPolicyOverrides; /**< Optional array of inbound-policy narrowing overrides; NULL or a zero count means no override. */
+    const IdWebInboundPolicyOverride* inboundPolicyOverrides; /**< Optional trusted host overrides in evaluation order; NULL or a zero count means no override. */
     unsigned int inboundPolicyOverridesCount; /**< Number of inbound-policy override entries. */
 } IdWebValidationInput;
 
