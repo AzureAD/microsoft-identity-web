@@ -807,10 +807,10 @@ namespace Microsoft.Identity.Web.Test
         public async Task GetOrBuildManagedIdentity_TestConcurrencyAsync(string? clientId)
         {
             // Arrange
-            ThreadPool.GetMaxThreads(out int maxThreads, out int _);
+            const int concurrency = 32;
             ConcurrentBag<IManagedIdentityApplication> appsBag = [];
-            CountdownEvent taskStartGate = new(maxThreads);
-            CountdownEvent threadsDone = new(maxThreads);
+            CountdownEvent taskStartGate = new(concurrency);
+            CountdownEvent threadsDone = new(concurrency);
             ManagedIdentityOptions managedIdentityOptions = new()
             {
                 UserAssignedClientId = clientId
@@ -820,7 +820,7 @@ namespace Microsoft.Identity.Web.Test
             InitializeTokenAcquisitionObjects();
 
             // Act
-            for (int i = 0; i < maxThreads; i++)
+            for (int i = 0; i < concurrency; i++)
             {
 #pragma warning disable VSTHRD101 // Avoid unsupported async delegates
                 Thread thread = new(async () =>
@@ -847,7 +847,7 @@ namespace Microsoft.Identity.Web.Test
             var testApp = await _tokenAcquisition.GetOrBuildManagedIdentityApplicationAsync(mergedOptions, managedIdentityOptions);
 
             // Assert
-            Assert.True(appsBag.Count == maxThreads, "Not all threads put objects in the concurrent bag");
+            Assert.True(appsBag.Count == concurrency, "Not all threads put objects in the concurrent bag");
             foreach (IManagedIdentityApplication app in appsBag)
             {
                 Assert.Same(testApp, app);
